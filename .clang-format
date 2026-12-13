@@ -9,6 +9,9 @@ ReferenceAlignment: Left
 AccessModifierOffset: -4
 Cpp11BracedListStyle: true
 
+# Namespace bodies indent, the way every port file is written.
+NamespaceIndentation: All
+
 # Include order matters: own header first, platform headers behind #ifdefs.
 SortIncludes: Never
 

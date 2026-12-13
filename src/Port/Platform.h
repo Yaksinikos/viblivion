@@ -12,6 +12,18 @@ namespace port
 #else
     inline void PumpLoadWindowEvents() {}
 #endif
+
+#ifdef _WIN32
+    // Only the POSIX port layers mod directories over Data (Port/Posix/FilesPosix.cpp).
+    inline void SetModList(const char*) {}
+    inline bool IsModLayerFile(const char*) { return false; }
+#else
+    // Reads the [Mods] Mod= lines of an INI file, each naming one mod folder: the last one overrides the
+    // earlier ones and all of them, and loose Data files, override the archive files. Call after the INI is read.
+    void SetModList(const char* apIniPath);
+    // Whether a file the game asks for exists in one of those folders.
+    bool IsModLayerFile(const char* apPath);
+#endif
 }
 
 #ifdef VIBLIVION_SDL

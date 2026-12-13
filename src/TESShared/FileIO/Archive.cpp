@@ -1,5 +1,6 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/FileIO/Archive.cpp).
 // Both diagnostic pushes reference the same pooled string.
+#include "Port/Platform.h"
 #include "BSShared/BSArchive.h"
 #include "Gamebryo2.0/CORELIBS/NiAnimation/NiBoneLODController.h"
 #include "Gamebryo2.0/CORELIBS/NiCollision/NiBoundingVolume.h"
@@ -308,8 +309,10 @@ bool Archive::CheckInvalidateFile(BSFileEntry* apFile, const char* apFileName)
             LARGE_INTEGER archiveTime;
             archiveTime.QuadPart = ArchiveFileTime;
 #ifdef VIBLIVION
-            if (LooseFileExists(pfilename) && _stat(pfilename, &stats) != -1 &&
-                stats.st_mtime > archiveTime.QuadPart)
+            // A file in a mod folder replaces the archive entry whatever its time stamp is.
+            bool bLayered = port::IsModLayerFile(pfilename);
+            if (LooseFileExists(pfilename) &&
+                (bLayered || (_stat(pfilename, &stats) != -1 && stats.st_mtime > archiveTime.QuadPart)))
 #else
             if (_stat(pfilename, &stats) != -1 &&
                 stats.st_mtime > archiveTime.QuadPart)

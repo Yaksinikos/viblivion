@@ -14,6 +14,7 @@
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace port
@@ -58,6 +59,34 @@ namespace
             return false;
         const std::string& r = *g_pDataRoot;
         return akDir.size() >= r.size() && !akDir.compare(0, r.size(), r) && (akDir.size() == r.size() || akDir[r.size()] == '/');
+    }
+
+    // Mod layers: one folder per mod, read through the Data folder they override (SetModList). The list is in
+    // config order, so index 0 is the lowest priority and the last entry wins.
+    std::vector<std::string> g_kModLayers;
+    std::unordered_map<std::string, std::string>* g_pLayerHits;   // resolved path -> layer file, empty for none
+
+    // A folder below a mod layer; the layers hold no writes and are listed as little as Data is (UnderData).
+    bool UnderLayer(const std::string& akDir)
+    {
+        for (const std::string& r : g_kModLayers)
+            if (akDir.size() >= r.size() && !strncasecmp(akDir.c_str(), r.c_str(), r.size()) &&
+                (akDir.size() == r.size() || akDir[r.size()] == '/'))
+                return true;
+        return false;
+    }
+
+    // The part of a resolved path below the Data folder, or null when it is not below it. Resolve keeps the name
+    // as given once a folder is missing, so the root is compared without case.
+    const char* DataRemainder(const std::string& akPath)
+    {
+        if (!g_pDataRoot)
+            return 0;
+        const std::string& r = *g_pDataRoot;
+        if (akPath.size() <= r.size() + 1 || strncasecmp(akPath.c_str(), r.c_str(), r.size()) ||
+            akPath[r.size()] != '/')
+            return 0;
+        return akPath.c_str() + r.size() + 1;
     }
 
     std::string Lower(const char* p, size_t n)
@@ -111,7 +140,7 @@ namespace
             }
         }
         DirCache kNew;
-        kNew.bFixed = UnderData(akDir);
+        kNew.bFixed = UnderData(akDir) || UnderLayer(akDir);
         if (!ListDir(akDir, kNew))
             return std::string();
         std::string kFound;
@@ -145,6 +174,7 @@ namespace
     {
         std::vector<std::string> kNames;
         std::vector<unsigned char> kTypes;
+        std::vector<std::string> kDirs;  // folder each name was listed in (a mod layer for merged names)
     };
     std::mutex g_kFindLock;
     std::unordered_map<std::string, FindList>* g_pFindLists;
@@ -220,6 +250,57 @@ namespace
             kOut = ".";
         return kOut;
     }
+
+    // The layer folder standing in for a resolved Data folder, or empty. abFolder asks for a folder: a file of the
+    // same name does not hide a folder in the layers below it.
+    std::string LayerPath(const std::string& akPath, bool abFolder)
+    {
+        const char* pRest = DataRemainder(akPath);
+        if (!pRest)
+            return std::string();
+        for (size_t i = g_kModLayers.size(); i-- > 0;)
+        {
+            std::string kTried = Resolve((g_kModLayers[i] + "/" + pRest).c_str());   // the casing on disk
+            struct stat s;
+            if (!stat(kTried.c_str(), &s) && (abFolder ? S_ISDIR(s.st_mode) : true))
+                return kTried;
+        }
+        return std::string();
+    }
+
+    // The mod directory at aiIndex mirroring a resolved Data folder, empty when it has none. Only for a folder
+    // below Data: DataRemainder answers 0 for the Data folder itself, which is the mod directory's root.
+    std::string LayerFolderAt(const std::string& akDir, size_t aiIndex)
+    {
+        const char* pRest = DataRemainder(akDir);
+        std::string kTried =
+            Resolve(pRest ? (g_kModLayers[aiIndex] + "/" + pRest).c_str() : g_kModLayers[aiIndex].c_str());
+        struct stat s;
+        return !stat(kTried.c_str(), &s) && S_ISDIR(s.st_mode) ? kTried : std::string();
+    }
+
+    // Read path with the mod layers in front of the Data folder: the file a layer has, else the resolved path.
+    std::string ResolveRead(const char* apPath)
+    {
+        std::string kPath = Resolve(apPath);
+        if (g_kModLayers.empty() || UnderLayer(kPath))
+            return kPath;
+        {
+            std::shared_lock<std::shared_timed_mutex> l(g_kCacheLock);
+            if (g_pLayerHits)
+            {
+                auto it = g_pLayerHits->find(kPath);
+                if (it != g_pLayerHits->end())
+                    return it->second.empty() ? kPath : it->second;
+            }
+        }
+        std::string kHit = LayerPath(kPath, false);
+        std::unique_lock<std::shared_timed_mutex> l(g_kCacheLock);
+        if (!g_pLayerHits)
+            g_pLayerHits = new std::unordered_map<std::string, std::string>;
+        (*g_pLayerHits)[kPath] = kHit;
+        return kHit.empty() ? kPath : kHit;
+    }
 }
 
 namespace port
@@ -245,6 +326,23 @@ namespace port
         return true;
     }
 
+    // As ResolvePathTemp, but a mod layer holding the file answers instead of the Data folder. Never for a write:
+    // the layers are read-only, and a file created in one would be lost with the mod.
+    const char* ResolveReadPathTemp(const char* apPath)
+    {
+        static __thread char s_acBuffer[4][1024];
+        static __thread int s_iNext;
+        char* p = s_acBuffer[s_iNext++ & 3];
+        std::string s = apPath ? ResolveRead(apPath) : std::string();
+        snprintf(p, sizeof(s_acBuffer[0]), "%s", s.c_str());
+        return p;
+    }
+
+    bool IsModLayerFile(const char* apPath)
+    {
+        return apPath && !g_kModLayers.empty() && !LayerPath(Resolve(apPath), false).empty();
+    }
+
     int MakeDirectory(const char* apPath)
     {
         const char* p = ResolvePathTemp(apPath);
@@ -264,11 +362,13 @@ namespace port
 
     FILE* OpenFile(const char* apPath, const char* apMode)
     {
-        if (!apPath)
+        if (!apPath || !apMode)
             return 0;
-        const char* p = ResolvePathTemp(apPath);
+        // A mode that does not write may be answered from a mod layer; a writing one always uses the real file.
+        bool bRead = !strpbrk(apMode, "wa+");
+        const char* p = bRead ? ResolveReadPathTemp(apPath) : ResolvePathTemp(apPath);
         FILE* f = __real_fopen(p, apMode);
-        if (f && (strchr(apMode, 'w') || strchr(apMode, 'a')))
+        if (f && !bRead)
             CacheUpdate(p, true);
         return f;
     }
@@ -316,7 +416,9 @@ namespace
 HANDLE CreateFileA(LPCSTR lpFileName, DWORD dwDesiredAccess, DWORD, LPSECURITY_ATTRIBUTES, DWORD dwCreationDisposition,
                    DWORD dwFlagsAndAttributes, HANDLE)
 {
-    const char* p = port::ResolvePathTemp(lpFileName);
+    // Only an open that can neither create nor truncate may land in a mod directory.
+    bool bRead = !(dwDesiredAccess & (GENERIC_WRITE | GENERIC_ALL)) && dwCreationDisposition == OPEN_EXISTING;
+    const char* p = bRead ? port::ResolveReadPathTemp(lpFileName) : port::ResolvePathTemp(lpFileName);
     int iFlags = (dwDesiredAccess & (GENERIC_WRITE | GENERIC_ALL)) ? ((dwDesiredAccess & (GENERIC_READ | GENERIC_ALL)) ? O_RDWR : O_WRONLY)
                                                                   : O_RDONLY;
     switch (dwCreationDisposition)
@@ -549,7 +651,7 @@ BOOL GetFileInformationByHandle(HANDLE hFile, LPBY_HANDLE_FILE_INFORMATION p)
 
 DWORD GetFileAttributesA(LPCSTR lpFileName)
 {
-    const char* p = port::ResolvePathTemp(lpFileName);
+    const char* p = port::ResolveReadPathTemp(lpFileName);
     struct stat s;
     if (stat(p, &s))
     {
@@ -561,7 +663,7 @@ DWORD GetFileAttributesA(LPCSTR lpFileName)
 
 BOOL GetFileAttributesExA(LPCSTR lpFileName, GET_FILEEX_INFO_LEVELS, LPVOID lpFileInformation)
 {
-    const char* p = port::ResolvePathTemp(lpFileName);
+    const char* p = port::ResolveReadPathTemp(lpFileName);
     struct stat s;
     if (stat(p, &s))
     {
@@ -598,6 +700,7 @@ namespace
         std::string kDir;
         std::vector<std::string> kNames;
         std::vector<unsigned char> kTypes;   // d_type of each name
+        std::vector<std::string> kDirs;  // folder each name came from, same order as kNames
         size_t uiNext;
         bool bBasic;   // FindExInfoBasic: name and directory flag only, no stat when d_type answers
         Find() : uiNext(0), bBasic(false) { iType = port::kFind; }
@@ -608,7 +711,8 @@ namespace
         while (f->uiNext < f->kNames.size())
         {
             const unsigned char ucType = f->kTypes[f->uiNext];
-            const std::string& n = f->kNames[f->uiNext++];
+            const size_t uiAt = f->uiNext++;
+            const std::string& n = f->kNames[uiAt];
             if (f->bBasic && (ucType == DT_DIR || ucType == DT_REG))
             {
                 memset(d, 0, sizeof(*d));
@@ -616,7 +720,7 @@ namespace
                 snprintf(d->cFileName, sizeof(d->cFileName), "%s", n.c_str());
                 return true;
             }
-            std::string kFull = f->kDir + "/" + n;
+            std::string kFull = (f->kDirs.size() == f->kNames.size() ? f->kDirs[uiAt] : f->kDir) + "/" + n;
             struct stat s;
             if (stat(kFull.c_str(), &s))
                 continue;
@@ -636,6 +740,25 @@ namespace
         return false;
     }
 
+    // Adds the names of a folder to a listing, keeping the first one seen. False when it cannot be opened.
+    bool ListInto(const std::string& akDir, FindList& arList, std::unordered_set<std::string>& arSeen)
+    {
+        DIR* d = opendir(akDir.c_str());
+        if (!d)
+            return false;
+        while (dirent* e = readdir(d))
+        {
+            std::string kLow = Lower(e->d_name, strlen(e->d_name));
+            if (!arSeen.insert(kLow).second)
+                continue;  // a higher priority mod already supplied this name
+            arList.kNames.push_back(e->d_name);
+            arList.kTypes.push_back(e->d_type);
+            arList.kDirs.push_back(akDir);
+        }
+        closedir(d);
+        return true;
+    }
+
     Find* StartFind(const char* apSpec)
     {
         std::string kSpec(apSpec);
@@ -649,7 +772,8 @@ namespace
         Find* f = new Find;
         f->kDir = kDir.empty() ? std::string(".") : Resolve(kDir.c_str());
         bool bWild = kPattern.find_first_of("*?") != std::string::npos;
-        if (UnderData(f->kDir))
+        bool bData = UnderData(f->kDir);
+        if (bData || UnderLayer(f->kDir))
         {
             std::lock_guard<std::mutex> kFind(g_kFindLock);
             if (!g_pFindLists)
@@ -657,19 +781,21 @@ namespace
             auto it = g_pFindLists->find(f->kDir);
             if (it == g_pFindLists->end())
             {
-                DIR* d = opendir(f->kDir.c_str());
-                if (!d)
+                FindList kList;
+                std::unordered_set<std::string> kSeen;
+                // Mod folders come first: a name they supply hides the game's own.
+                if (bData)
+                    for (size_t i = g_kModLayers.size(); i-- > 0;)
+                    {
+                        std::string kLayer = LayerFolderAt(f->kDir, i);
+                        if (!kLayer.empty())
+                            ListInto(kLayer, kList, kSeen);
+                    }
+                if (!ListInto(f->kDir, kList, kSeen) && kList.kNames.empty())
                 {
                     delete f;
                     return 0;
                 }
-                FindList kList;
-                while (dirent* e = readdir(d))
-                {
-                    kList.kNames.push_back(e->d_name);
-                    kList.kTypes.push_back(e->d_type);
-                }
-                closedir(d);
                 it = g_pFindLists->emplace(f->kDir, std::move(kList)).first;
             }
             const FindList& l = it->second;
@@ -679,6 +805,7 @@ namespace
                 {
                     f->kNames.push_back(l.kNames[i]);
                     f->kTypes.push_back(l.kTypes[i]);
+                    f->kDirs.push_back(l.kDirs[i]);
                 }
             return f;
         }
@@ -695,6 +822,7 @@ namespace
             {
                 f->kNames.push_back(e->d_name);
                 f->kTypes.push_back(e->d_type);
+                f->kDirs.push_back(f->kDir);
             }
         }
         closedir(d);
@@ -1488,6 +1616,77 @@ DWORD GetPrivateProfileSectionNamesA(LPSTR lpszReturnBuffer, DWORD nSize, LPCSTR
 
 namespace port
 {
+    // The mod folders named by [Mods] Mod= lines, in file order, so the last line wins over the earlier ones.
+    // Read once here: Data is indexed at startup and treated as read-only afterwards, so a change needs a restart.
+    void SetModList(const char* apIniPath)
+    {
+        // Names without a separator are folders below this root; Resolve keeps its case free.
+        const char* pRoot = getenv("VIBLIVION_MODS");
+        if (!pRoot || !*pRoot)
+            pRoot = getenv("TES4_MODS");  // the old name
+        if (!pRoot || !*pRoot)
+            pRoot = "Mods";  // beside Data, in the folder the game runs from
+        std::vector<std::string> kWanted;
+        {
+            std::lock_guard<std::mutex> l(g_kIniLock);
+            IniFile* pIni = LoadIni(Resolve(apIniPath ? apIniPath : "Oblivion.ini").c_str());
+            if (pIni)
+            {
+                bool bInSection = false;
+                std::string kSection, kKey, kValue;
+                for (const std::string& kLine : pIni->kLines)
+                {
+                    if (IsSection(kLine, &kSection))
+                    {
+                        bInSection = !strcasecmp(kSection.c_str(), "Mods");
+                        continue;
+                    }
+                    if (bInSection && IsKey(kLine, kKey, kValue) && !strcasecmp(kKey.c_str(), "Mod") && !kValue.empty())
+                        kWanted.push_back(kValue);
+                }
+            }
+        }
+
+        std::vector<std::string> kFound;
+        for (const std::string& kName : kWanted)
+        {
+            // A name without a separator is a folder below the mods root; anything else is a full path.
+            std::string kDir = kName;
+            if (!strpbrk(kDir.c_str(), "/\\"))
+                kDir = std::string(pRoot) + "/" + kName;
+            kDir = Resolve(kDir.c_str());
+            struct stat kStat;
+            if (stat(kDir.c_str(), &kStat) || !S_ISDIR(kStat.st_mode))
+            {
+                PortLog("mods: no folder \"%s\" for the mod \"%s\"\n", kDir.c_str(), kName.c_str());
+                continue;
+            }
+            bool bSeen = false;
+            for (const std::string& kHave : kFound)
+                if (!strcasecmp(kHave.c_str(), kDir.c_str()))
+                    bSeen = true;
+            if (!bSeen)
+                kFound.push_back(kDir);
+        }
+
+        {
+            std::unique_lock<std::shared_timed_mutex> l(g_kCacheLock);
+            g_kModLayers.swap(kFound);
+            if (g_pLayerHits)
+                g_pLayerHits->clear();
+        }
+        {
+            // The merged folder listings and the name caches no longer describe the tree.
+            std::lock_guard<std::mutex> l(g_kFindLock);
+            if (g_pFindLists)
+                g_pFindLists->clear();
+        }
+        if (!g_kModLayers.empty())
+            PortLog("mods: %d folder(s) override the game files, the last one wins\n", (int)g_kModLayers.size());
+        for (size_t i = 0; i < g_kModLayers.size(); i++)
+            PortLog("  %d: %s\n", (int)(i + 1), g_kModLayers[i].c_str());
+    }
+
     void FlushIniWrites()
     {
         if (!g_bIniDirty.exchange(false))
