@@ -1106,10 +1106,11 @@ void TESDataHandler::ApplyLoadOrder()
     listFiles.RemoveAll();
     for (SInt32 iPass = 0; iPass < 2; iPass++)
     {
-        // The order the list gives first, then the files it does not name.
+        // The order the list gives first, then the files it does not name. Masters go first: a file's compile index
+        // comes from its position, so a plugin has to sit behind the file whose forms it uses.
         for (UInt32 i = 0; i < aiCount; i++)
         {
-            if (!abPlaced[i] && apOrder[i] && apOrder[i]->GetMaster() == (bool)iPass)
+            if (!abPlaced[i] && apOrder[i] && apOrder[i]->GetMaster() != (bool)iPass)
             {
                 listFiles.AddTail(apOrder[i]);
                 abPlaced[i] = true; // the same name may be listed twice
@@ -1117,7 +1118,7 @@ void TESDataHandler::ApplyLoadOrder()
         }
         for (UInt32 i = 0; i < iFile; i++)
         {
-            if (apFiles[i]->GetMaster() != (bool)iPass)
+            if (apFiles[i]->GetMaster() == (bool)iPass)
                 continue;
             bool bPlaced = false;
             for (UInt32 n = 0; n < aiCount; n++)

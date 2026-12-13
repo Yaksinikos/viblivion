@@ -1873,6 +1873,22 @@ bool TESWorldSpace::IsFixedRef(TESObjectREFR* apRef)
     bool result = false;
     if (apRef)
     {
+#ifdef VIBLIVION
+        // The base form of a reference comes from the mod that declares it. When that mod is missing, or is not
+        // one of the files that were loaded, there is no form to read a type from: say which reference it was and
+        // treat it as mobile, which is what adding it without a base form does, instead of faulting here.
+        if (!apRef->GetObjectReference())
+        {
+            static SInt32 siReported = 0;
+            if (siReported < 0x20)
+            {
+                siReported++;
+                Warning("Skipping reference (%08X): its base object belongs to a mod that is not loaded.",
+                    apRef->GetFormID());
+            }
+            return false;
+        }
+#endif
         switch (apRef->GetObjectReference()->GetFormType())
         {
         case SOUN_ID:
