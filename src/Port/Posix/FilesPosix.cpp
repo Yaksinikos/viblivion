@@ -1614,6 +1614,29 @@ DWORD GetPrivateProfileSectionNamesA(LPSTR lpszReturnBuffer, DWORD nSize, LPCSTR
     return GetPrivateProfileStringA(0, 0, 0, lpszReturnBuffer, nSize, lpFileName);
 }
 
+// The [Mods] Mod= values of one file, in line order. Lines starting with ';' are comments and IsKey skips them.
+// Caller holds g_kIniLock.
+std::vector<std::string> ModNamesFrom(const std::string& akPath)
+{
+    std::vector<std::string> kNames;
+    IniFile* pIni = LoadIni(akPath);
+    if (!pIni)
+        return kNames;
+    bool bInSection = false;
+    std::string kSection, kKey, kValue;
+    for (const std::string& kLine : pIni->kLines)
+    {
+        if (IsSection(kLine, &kSection))
+        {
+            bInSection = !strcasecmp(kSection.c_str(), "Mods");
+            continue;
+        }
+        if (bInSection && IsKey(kLine, kKey, kValue) && !strcasecmp(kKey.c_str(), "Mod") && !kValue.empty())
+            kNames.push_back(kValue);
+    }
+    return kNames;
+}
+
 namespace port
 {
     // The mod folders named by [Mods] Mod= lines, in file order, so the last line wins over the earlier ones.
@@ -1626,26 +1649,21 @@ namespace port
             pRoot = getenv("TES4_MODS");  // the old name
         if (!pRoot || !*pRoot)
             pRoot = "Mods";  // beside Data, in the folder the game runs from
+        std::string kIni = Resolve(apIniPath ? apIniPath : "Oblivion.ini");
+        // A Modlist.ini beside that file holds the mod list instead of its [Mods] entries: one file for a mod
+        // manager to rewrite, and the game's own INI keeps its shape. Neither file is ever written here.
+        size_t uiSlash = kIni.find_last_of('/');
+        std::string kSister =
+            (uiSlash == std::string::npos ? std::string() : kIni.substr(0, uiSlash + 1)) + "Modlist.ini";
+        std::string kList = Resolve(kSister.c_str());
+        struct stat kAt;
+        bool bListFile = !stat(kList.c_str(), &kAt);
         std::vector<std::string> kWanted;
         {
             std::lock_guard<std::mutex> l(g_kIniLock);
-            IniFile* pIni = LoadIni(Resolve(apIniPath ? apIniPath : "Oblivion.ini").c_str());
-            if (pIni)
-            {
-                bool bInSection = false;
-                std::string kSection, kKey, kValue;
-                for (const std::string& kLine : pIni->kLines)
-                {
-                    if (IsSection(kLine, &kSection))
-                    {
-                        bInSection = !strcasecmp(kSection.c_str(), "Mods");
-                        continue;
-                    }
-                    if (bInSection && IsKey(kLine, kKey, kValue) && !strcasecmp(kKey.c_str(), "Mod") && !kValue.empty())
-                        kWanted.push_back(kValue);
-                }
-            }
+            kWanted = ModNamesFrom(bListFile ? kList : kIni);
         }
+        PortLog("mods: list from \"%s\"\n", (bListFile ? kList : kIni).c_str());
 
         std::vector<std::string> kFound;
         for (const std::string& kName : kWanted)
