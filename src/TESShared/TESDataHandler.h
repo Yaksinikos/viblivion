@@ -171,6 +171,15 @@ public:
 #else
     SInt32 CompileFiles(bool abDownloadedContentOnly, bool abUpdatePluginOnly);
 #endif
+#ifdef VIBLIVION
+    // Keeps the plugin names of a Loadorder.ini, one double null terminated list, so the order outlives the file
+    // list: rebuilding that list sorts the files by time stamp again, and every compile re-applies this order.
+    // Name src: inferred.
+    void SetLoadOrder(const char* apNames, UInt32 aiSize);
+    // Moves the named files to the front of the file list, in the order they were named, masters ahead of plugins.
+    // Name src: inferred.
+    void ApplyLoadOrder();
+#endif // VIBLIVION
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     SInt32 CountCheckedFiles(COUNT_TYPE type);
@@ -452,6 +461,11 @@ public:
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     bool GetClearingData() { return bClearingData; }
+#ifdef VIBLIVION
+private:
+    // Loadorder.ini plugin names, see SetLoadOrder. 0 while no such file was read. Name src: inferred.
+    char* pLoadOrder;
+#endif // VIBLIVION
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     void SetActiveFile(TESFile* aActiveFile) { pActiveFile = aActiveFile; }

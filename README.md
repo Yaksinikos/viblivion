@@ -68,6 +68,37 @@ Oblivion.ini names some. A listed mod folder wins over the game's own loose file
 over the .bsa archives, and it stays read-only: saves and INI files still go where they went before. Reordering or
 adding a mod folder takes effect on the next start. Windows keeps the original loose-files and sArchiveList scheme.
 
+Two further files sit next to Oblivion.ini, read once at startup and never written.
+
+A Loadorder.ini replaces Plugins.txt. That file only switches plugins on - the game sorts them by hand, so the order of
+its lines was never used. Here the order is the one on the page, top line loads first, and a plugin that is not listed
+stays off:
+
+```ini
+[ESM]
+; masters
+Oblivion.esm
+[ESP]
+; plugins, top line loads first
+Unofficial Oblivion Patch.esp
+Order of Spellcraft - Legacy of Blue Sea.esp
+```
+
+A master stays ahead of the plugins that use it whatever the page says, and a listed name with no file behind it is
+reported and skipped.
+
+An Archives.ini replaces the [Archive] sArchiveList setting, one archive per line, where the last line is the one that
+wins:
+
+```ini
+[BSA]
+; one archive per line, later lines override earlier ones
+Oblivion - Meshes.bsa
+my first mod - Textures.bsa
+```
+
+The archives named after the loaded plugins are still found on their own and are searched after these ones.
+
 ## Settings
 
 Most settings change in-game, in the Video and Controls menus. Oblivion.ini keys added by the port:

@@ -469,6 +469,9 @@ TESDataHandler::TESDataHandler()
     bClearingData = false;
     bHasDesiredFiles = 1;
     memset(pFileIndex, 0, sizeof(pFileIndex));
+#ifdef VIBLIVION
+    pLoadOrder = 0;
+#endif
     pObjectList = new TESObjectList(1);
     pRegionList = new TESRegionList(true);
     pBarterContainer = 0;
@@ -1056,6 +1059,82 @@ SInt32 TESDataHandler::BuildFileList(char* pdirectory)
     return true;
 }
 
+#ifdef VIBLIVION
+// The plugin names of a Loadorder.ini, one after the other, ended by two zeros. Kept because the game scans its
+// folders again when it reloads, and that scan orders the files by time stamp: every compile reapplies this list.
+// Name src: inferred.
+void TESDataHandler::SetLoadOrder(const char* apNames, UInt32 aiSize)
+{
+    if (!apNames || !aiSize)
+        return;
+    delete[] pLoadOrder;
+    pLoadOrder = new char[aiSize + 1];
+    memcpy(pLoadOrder, apNames, aiSize);
+    pLoadOrder[aiSize] = 0;
+    ApplyLoadOrder();
+}
+
+// Puts the listed files first, in the order they were listed, and keeps masters ahead of plugins: a file's compile
+// index is its position in this list, and a plugin may only use the forms of files compiled before it. Files the
+// list does not name follow in the order they had. The nodes belong to the list; the items are never freed here.
+// Name src: inferred.
+void TESDataHandler::ApplyLoadOrder()
+{
+    if (!pLoadOrder)
+        return;
+
+    // The names are resolved again every time: a rebuild of the file list makes new TESFile objects.
+    TESFile* apOrder[0x100];
+    UInt32 aiCount = 0;
+    for (char* pName = pLoadOrder; *pName && aiCount < 0x100; pName += strlen(pName) + 1)
+    {
+        TESFile* pFile = GetListFile(pName);
+        if (pFile)
+            apOrder[aiCount++] = pFile;
+    }
+    UInt32 uiTotal = 0;
+    for (BSSimpleList<TESFile*>* pNode = &listFiles; pNode && pNode->m_item; pNode = pNode->m_pkNext)
+        uiTotal++;
+    TESFile** apFiles = new TESFile*[uiTotal + 1];
+    bool* abPlaced = new bool[aiCount + 1];
+    UInt32 iFile = 0;
+    for (BSSimpleList<TESFile*>* pNode = &listFiles; pNode && pNode->m_item; pNode = pNode->m_pkNext)
+        apFiles[iFile++] = pNode->m_item;
+    for (UInt32 i = 0; i < aiCount; i++)
+        abPlaced[i] = false;
+
+    listFiles.RemoveAll();
+    for (SInt32 iPass = 0; iPass < 2; iPass++)
+    {
+        // The order the list gives first, then the files it does not name.
+        for (UInt32 i = 0; i < aiCount; i++)
+        {
+            if (!abPlaced[i] && apOrder[i] && apOrder[i]->GetMaster() == (bool)iPass)
+            {
+                listFiles.AddTail(apOrder[i]);
+                abPlaced[i] = true; // the same name may be listed twice
+            }
+        }
+        for (UInt32 i = 0; i < iFile; i++)
+        {
+            if (apFiles[i]->GetMaster() != (bool)iPass)
+                continue;
+            bool bPlaced = false;
+            for (UInt32 n = 0; n < aiCount; n++)
+                if (abPlaced[n] && apOrder[n] == apFiles[i])
+                {
+                    bPlaced = true;
+                    break;
+                }
+            if (!bPlaced)
+                listFiles.AddTail(apFiles[i]);
+        }
+    }
+    delete[] abPlaced;
+    delete[] apFiles;
+}
+#endif // VIBLIVION
+
 #if OBLIVION_VERSION < OBLIVION_1_2_0214 // 1.0/1.1: no update-plugin flag
 // Name & args src: OR PDB; args: 1.0 exe (one bool).
 // FUNCTION PC1.2.1 - XB1.2.1 - PC1.2 - PC1.1 0x00449F40 PC1.0 0x0044A0D0 XB1.0 ?.
@@ -1067,6 +1146,10 @@ SInt32 TESDataHandler::CompileFiles(bool abDownloadedContentOnly)
 // FUNCTION PC1.2.1 0x0044F3D0 XB1.2.1 0x821683D8 PC1.2 0x0044F5B0 PC1.1 - PC1.0 - XB1.0 -.
 SInt32 TESDataHandler::CompileFiles(bool abDownloadedContentOnly, bool abUpdatePluginOnly)
 {
+#endif
+#ifdef VIBLIVION
+    // The scan of the folders orders the files by time stamp, so the list order is restored here, on every compile.
+    ApplyLoadOrder();
 #endif
     SetSaveLoad(true);
     if (abDownloadedContentOnly || abUpdatePluginOnly)

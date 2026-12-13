@@ -651,13 +651,45 @@ bool ArchiveManager::OpenMasterArchives()
     SendInitFlowMessage("Loading master archives");
 #ifdef VIBLIVION
     // a list past 255 characters keeps retail's room for plugin archives after it
-    char* pstring = static_cast<char*>(
-        g_formHeap.AllocateMemory(0x8000 + strlen(ArchiveManager::sMasterArchiveList.uValue.str), 1));
+    // An Archives.ini beside Oblivion.ini replaces [Archive] sArchiveList. Its last line is the one that wins, so the
+    // names go in backwards: the archive lookup takes the first entry of the list it opens. Never written here.
+    char acArchivesFile[0x104];
+    char acArchives[0x1000];
+    UInt32 uiArchives = 0;
+    if (port::UserFilePath("Archives.ini", acArchivesFile, sizeof(acArchivesFile)))
+        uiArchives = port::ReadUserList("BSA", 0, acArchives, sizeof(acArchives), acArchivesFile);
+    char acOrderFile[0x104];
+    bool bOrderFile = port::UserFilePath("Loadorder.ini", acOrderFile, sizeof(acOrderFile));
+    // the file's own room stands in for the length of a list that is stored with separators between its entries
+    UInt32 uiListSize = uiArchives ? (UInt32)sizeof(acArchives)
+        : (UInt32)strlen(ArchiveManager::sMasterArchiveList.uValue.str);
+    char* pstring = static_cast<char*>(g_formHeap.AllocateMemory(0x8000 + uiListSize + 2, 1));
 #else
     char* pstring = static_cast<char*>(
         g_formHeap.AllocateMemory(0x8000, 1));
 #endif
+#ifdef VIBLIVION
+    if (uiArchives)
+    {
+        const char* apNames[0x100];
+        UInt32 uiCount = 0;
+        for (char* p = acArchives; *p && uiCount < 0x100; p += strlen(p) + 1)
+            apNames[uiCount++] = p;
+        *pstring = 0;
+        for (UInt32 i = uiCount; i-- > 0;)
+        {
+            if (strlen(pstring) + strlen(apNames[i]) + 3 > 0x8000)
+                break;
+            if (*pstring)
+                strcat(pstring, ", ");
+            strcat(pstring, apNames[i]);
+        }
+    }
+    else
+        strcpy(pstring, ArchiveManager::sMasterArchiveList.uValue.str);
+#else
     strcpy(pstring, ArchiveManager::sMasterArchiveList.uValue.str);
+#endif
 
     char pPlugArchivePath[260];
     char pPlugName[260];
@@ -713,6 +745,63 @@ bool ArchiveManager::OpenMasterArchives()
 #endif
         }
     }
+
+#ifdef VIBLIVION
+    // Those archives are named after Plugins.txt lines, so a Loadorder.ini, which replaces that file, has to name
+    // them instead. Both sections are used, and a .esm gets its archives too: retail looks only for .esp here.
+    if (!pPlugins && bOrderFile)
+    {
+        // Both sections name plugins, and one list holds them so that neither section hides the other.
+        char acPlugins[0x4000];
+        UInt32 uiPlugins = 0;
+        acPlugins[0] = 0;
+        for (SInt32 iPass = 0; iPass < 2; iPass++)
+        {
+            char acSection[0x2000];
+            if (!port::ReadUserList(iPass ? "ESP" : "ESM", 0, acSection, sizeof(acSection), acOrderFile))
+                continue;
+            for (char* p = acSection; *p; p += strlen(p) + 1)
+            {
+                UInt32 uiLen = strlen(p) + 1;
+                if (uiPlugins + uiLen + 1 > sizeof(acPlugins))
+                    break;
+                memcpy(acPlugins + uiPlugins, p, uiLen);
+                uiPlugins += uiLen;
+                acPlugins[uiPlugins] = 0;
+            }
+        }
+        if (uiPlugins)
+        {
+            for (char* p = acPlugins; *p; p += strlen(p) + 1)
+            {
+                char acPlugin[260];
+                strcpy(acPlugin, p);
+                char* pext = strstr(acPlugin, ".esp");
+                if (!pext)
+                    pext = strstr(acPlugin, ".esm");
+                if (!pext)
+                    continue;
+                strcpy(pext, "*.bsa");
+
+                char acFound[260];
+                sprintf(acFound, "Data\\%s", acPlugin);
+                struct _finddata64i32_t kData;
+                intptr_t hFound = _findfirst64i32(acFound, &kData);
+                if (hFound == -1)
+                    continue;
+                do
+                {
+                    if (strlen(pstring) + strlen(kData.name) + 3 > 0x8000)
+                        break;
+                    strcat(pstring, ", ");
+                    strcat(pstring, kData.name);
+                }
+                while (_findnext64i32(hFound, &kData) == 0);
+                _findclose(hFound);
+            }
+        }
+    }
+#endif
 
     unsigned char* pfilename = _mbstok(
         reinterpret_cast<unsigned char*>(pstring),

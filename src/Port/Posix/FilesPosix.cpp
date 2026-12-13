@@ -1326,6 +1326,10 @@ namespace
     std::atomic<bool> g_bIniDirty;
     std::unordered_map<std::string, IniFile>* g_pInis;
 
+    // The folder holding the Oblivion.ini the game loaded, with a trailing separator. The list files that override
+    // the game's own settings sit beside it: Modlist.ini, Loadorder.ini and Archives.ini.
+    std::string g_kUserDir;
+
     void Trim(std::string& s)
     {
         size_t a = s.find_first_not_of(" \t\r\n");
@@ -1614,31 +1618,80 @@ DWORD GetPrivateProfileSectionNamesA(LPSTR lpszReturnBuffer, DWORD nSize, LPCSTR
     return GetPrivateProfileStringA(0, 0, 0, lpszReturnBuffer, nSize, lpFileName);
 }
 
-// The [Mods] Mod= values of one file, in line order. Lines starting with ';' are comments and IsKey skips them.
-// Caller holds g_kIniLock.
-std::vector<std::string> ModNamesFrom(const std::string& akPath)
+// One section's entries in line order, as the double null terminated list GetPrivateProfileSection returns: the
+// values of its lpKeyName lines, or, with no key given, its lines that are not assignments. ';' and '#' comments.
+// Unlike GetPrivateProfileString, which stops at the first match, this keeps every line, so one repeated key, or a
+// bare name per line, can carry a list. The order of the file is the order of the list.
+DWORD GetPrivateProfileListA(LPCSTR lpAppName, LPCSTR lpKeyName, LPSTR lpReturnedString, DWORD nSize, LPCSTR lpFileName)
 {
-    std::vector<std::string> kNames;
-    IniFile* pIni = LoadIni(akPath);
-    if (!pIni)
-        return kNames;
+    std::string kPath = Resolve(lpFileName);
+    std::lock_guard<std::mutex> l(g_kIniLock);
+    IniFile* pIni = LoadIni(kPath);
+    std::vector<std::string> kList;
     bool bInSection = false;
-    std::string kSection, kKey, kValue;
+    std::string kName, kKey, kValue;
     for (const std::string& kLine : pIni->kLines)
     {
-        if (IsSection(kLine, &kSection))
+        if (IsSection(kLine, &kName))
         {
-            bInSection = !strcasecmp(kSection.c_str(), "Mods");
+            bInSection = !strcasecmp(kName.c_str(), lpAppName);
             continue;
         }
-        if (bInSection && IsKey(kLine, kKey, kValue) && !strcasecmp(kKey.c_str(), "Mod") && !kValue.empty())
-            kNames.push_back(kValue);
+        if (!bInSection)
+            continue;
+        if (IsKey(kLine, kKey, kValue))
+        {
+            if (lpKeyName && !strcasecmp(kKey.c_str(), lpKeyName) && !kValue.empty())
+                kList.push_back(kValue);
+            continue;
+        }
+        if (lpKeyName)
+            continue;
+        std::string kBare = kLine;
+        Trim(kBare);
+        if (!kBare.empty() && kBare[0] != ';' && kBare[0] != '#')
+            kList.push_back(kBare);
     }
+    return CopyList(kList, lpReturnedString, nSize);
+}
+
+// The same list as strings, for the port's own use. A section that is missing, or holds nothing, gives an empty list.
+std::vector<std::string> ProfileList(LPCSTR lpAppName, LPCSTR lpKeyName, const std::string& akPath)
+{
+    std::vector<std::string> kNames;
+    std::vector<char> kBuffer(0x10000);
+    if (!GetPrivateProfileListA(lpAppName, lpKeyName, kBuffer.data(), (DWORD)kBuffer.size(), akPath.c_str()))
+        return kNames;
+    for (char* p = kBuffer.data(); *p; p += strlen(p) + 1)
+        kNames.push_back(p);
     return kNames;
 }
 
 namespace port
 {
+    // The full path of a file beside the loaded Oblivion.ini, in the filesystem's own spelling. False unless such a
+    // file exists, which is what makes every list here optional: no file, no override of the game's settings.
+    bool UserFilePath(const char* apName, char* acPath, DWORD auiSize)
+    {
+        if (g_kUserDir.empty() || !apName || !*apName || !acPath || auiSize < 2)
+            return false;
+        std::string kPath = Resolve((g_kUserDir + apName).c_str());
+        struct stat kStat;
+        if (stat(kPath.c_str(), &kStat) || !S_ISREG(kStat.st_mode) || kPath.size() >= auiSize)
+            return false;
+        memcpy(acPath, kPath.c_str(), kPath.size() + 1);
+        return true;
+    }
+
+    // One list file's section entries in line order, see GetPrivateProfileListA. Returns the bytes written, so a
+    // missing file, a missing section and an empty section all read as nothing listed.
+    DWORD ReadUserList(const char* apSection, const char* apKey, char* acOut, DWORD auiSize, const char* apPath)
+    {
+        if (!apSection || !acOut || auiSize < 2 || !apPath)
+            return 0;
+        return GetPrivateProfileListA(apSection, apKey, acOut, auiSize, apPath);
+    }
+
     // The mod folders named by [Mods] Mod= lines, in file order, so the last line wins over the earlier ones.
     // Read once here: Data is indexed at startup and treated as read-only afterwards, so a change needs a restart.
     void SetModList(const char* apIniPath)
@@ -1650,20 +1703,15 @@ namespace port
         if (!pRoot || !*pRoot)
             pRoot = "Mods";  // beside Data, in the folder the game runs from
         std::string kIni = Resolve(apIniPath ? apIniPath : "Oblivion.ini");
+        size_t uiSlash = kIni.find_last_of('/');
+        g_kUserDir = uiSlash == std::string::npos ? "./" : kIni.substr(0, uiSlash + 1);
         // A Modlist.ini beside that file holds the mod list instead of its [Mods] entries: one file for a mod
         // manager to rewrite, and the game's own INI keeps its shape. Neither file is ever written here.
-        size_t uiSlash = kIni.find_last_of('/');
-        std::string kSister =
-            (uiSlash == std::string::npos ? std::string() : kIni.substr(0, uiSlash + 1)) + "Modlist.ini";
-        std::string kList = Resolve(kSister.c_str());
-        struct stat kAt;
-        bool bListFile = !stat(kList.c_str(), &kAt);
-        std::vector<std::string> kWanted;
-        {
-            std::lock_guard<std::mutex> l(g_kIniLock);
-            kWanted = ModNamesFrom(bListFile ? kList : kIni);
-        }
-        PortLog("mods: list from \"%s\"\n", (bListFile ? kList : kIni).c_str());
+        char acListFile[0x104];
+        bool bListFile = UserFilePath("Modlist.ini", acListFile, sizeof(acListFile));
+        std::string kListFile = bListFile ? acListFile : kIni;
+        std::vector<std::string> kWanted = ProfileList("Mods", "Mod", kListFile);
+        PortLog("mods: list from \"%s\"\n", kListFile.c_str());
 
         std::vector<std::string> kFound;
         for (const std::string& kName : kWanted)
