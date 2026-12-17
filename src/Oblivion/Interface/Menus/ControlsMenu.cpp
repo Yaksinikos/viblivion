@@ -215,6 +215,7 @@ void ControlsMenu::DoClick(SInt32 aiID, Tile* apTarget)
 #endif
         break;
     case 8:
+    {
         InterfaceManager::PlayMenuSound(MENU_SOUND_NEXT_PREVIOUS);
         iJoystickMoveFrontBack.uValue.i ^= iJoystickLookUpDown.uValue.i;
         iJoystickLookUpDown.uValue.i ^= iJoystickMoveFrontBack.uValue.i;
@@ -223,7 +224,11 @@ void ControlsMenu::DoClick(SInt32 aiID, Tile* apTarget)
         iJoystickLookLeftRight.uValue.i ^= iJoystickMoveLeftRight.uValue.i;
         iJoystickMoveLeftRight.uValue.i ^= iJoystickLookLeftRight.uValue.i;
         this->bUpdate = 1;
+        // On = swapped from defaults (move uses look axes, look uses move axes).
+        const bool bSwapped = (iJoystickMoveFrontBack.uValue.i == 6 && iJoystickMoveLeftRight.uValue.i == 3);
+        SetOnOffText(apTarget, bSwapped);
         break;
+    }
     case 7:
         InterfaceManager::PlayMenuSound(MENU_SOUND_NEXT_PREVIOUS);
         bInvertYValues.uValue.b = !bInvertYValues.uValue.b;
@@ -1009,35 +1014,6 @@ static const char kacControlsXML[] = R"XML(
 			<_top> <copy src="controls_invert_y_label" trait="y"/> <sub> 12 </sub> </_top>
 			<string> <copy src="strings()" trait="_onoff"/> </string>
 		</rect>
-		<text name="controls_swap_look_label">
-			<visible> <copy src="parent()" trait="_page1"/> </visible>
-			<string> Swap Look Axes: </string>
-			<red> <copy src="ControlsMenu" trait="red"/> </red>
-			<green> <copy src="ControlsMenu" trait="green"/> </green>
-			<blue> <copy src="ControlsMenu" trait="blue"/> </blue>
-			<alpha> 255 </alpha>
-			<depth> 3 </depth>
-			<x> <copy src="parent()" trait="_left1"/> </x>
-			<y> <copy src="parent()" trait="_top1"/> <add> 340 </add> </y>
-		</text>
-		<rect name="controls_swap_look_button">
-			<include src="button_floating_2.xml"/>
-			<id> 14 </id>
-			<depth> 3 </depth>
-			<visible> <copy src="parent()" trait="_page1"/> </visible>
-			<_center_x> <copy src="parent()" trait="_right1"/> </_center_x>
-			<_top> <copy src="controls_swap_look_label" trait="y"/> <sub> 12 </sub> </_top>
-			<string> <copy src="strings()" trait="_onoff"/> </string>
-		</rect>
-		<rect name="controls_swap_button">
-			<include src="button_floating_2.xml"/>
-			<id> 8 </id>
-			<depth> 3 </depth>
-			<visible> <copy src="parent()" trait="_page1"/> </visible>
-			<_center_x> <copy src="parent()" trait="width"/> <div> 2 </div> </_center_x>
-			<_top> <copy src="parent()" trait="_top1"/> <add> 390 </add> </_top>
-			<string> <copy src="strings()" trait="_swapstickcontrols"/> </string>
-		</rect>
 		<text name="controls_controller_type_label">
 			<visible> <copy src="parent()" trait="_page1"/> </visible>
 			<string> Controller Type: </string>
@@ -1047,7 +1023,7 @@ static const char kacControlsXML[] = R"XML(
 			<alpha> 255 </alpha>
 			<depth> 3 </depth>
 			<x> <copy src="parent()" trait="_left1"/> </x>
-			<y> <copy src="parent()" trait="_top1"/> <add> 450 </add> </y>
+			<y> <copy src="parent()" trait="_top1"/> <add> 340 </add> </y>
 		</text>
 		<text name="controls_controller_type_value">
 			<visible> <copy src="parent()" trait="_page1"/> </visible>
@@ -1060,6 +1036,46 @@ static const char kacControlsXML[] = R"XML(
 			<x> <copy src="parent()" trait="_right1"/> <sub> <copy src="me()" trait="width"/> <div> 2 </div> </sub> </x>
 			<y> <copy src="controls_controller_type_label" trait="y"/> </y>
 		</text>
+		<text name="controls_swap_look_label">
+			<visible> <copy src="parent()" trait="_page1"/> </visible>
+			<string> Swap Look Axes: </string>
+			<red> <copy src="ControlsMenu" trait="red"/> </red>
+			<green> <copy src="ControlsMenu" trait="green"/> </green>
+			<blue> <copy src="ControlsMenu" trait="blue"/> </blue>
+			<alpha> 255 </alpha>
+			<depth> 3 </depth>
+			<x> <copy src="parent()" trait="_left1"/> </x>
+			<y> <copy src="parent()" trait="_top1"/> <add> 380 </add> </y>
+		</text>
+		<rect name="controls_swap_look_button">
+			<include src="button_floating_2.xml"/>
+			<id> 14 </id>
+			<depth> 3 </depth>
+			<visible> <copy src="parent()" trait="_page1"/> </visible>
+			<_center_x> <copy src="parent()" trait="_right1"/> </_center_x>
+			<_top> <copy src="controls_swap_look_label" trait="y"/> <sub> 12 </sub> </_top>
+			<string> <copy src="strings()" trait="_onoff"/> </string>
+		</rect>
+		<text name="controls_swap_sticks_label">
+			<visible> <copy src="parent()" trait="_page1"/> </visible>
+			<string> <copy src="strings()" trait="_swapstickcontrols"/> </string>
+			<red> <copy src="ControlsMenu" trait="red"/> </red>
+			<green> <copy src="ControlsMenu" trait="green"/> </green>
+			<blue> <copy src="ControlsMenu" trait="blue"/> </blue>
+			<alpha> 255 </alpha>
+			<depth> 3 </depth>
+			<x> <copy src="parent()" trait="_left1"/> </x>
+			<y> <copy src="parent()" trait="_top1"/> <add> 420 </add> </y>
+		</text>
+		<rect name="controls_swap_button">
+			<include src="button_floating_2.xml"/>
+			<id> 8 </id>
+			<depth> 3 </depth>
+			<visible> <copy src="parent()" trait="_page1"/> </visible>
+			<_center_x> <copy src="parent()" trait="_right1"/> </_center_x>
+			<_top> <copy src="controls_swap_sticks_label" trait="y"/> <sub> 12 </sub> </_top>
+			<string> <copy src="strings()" trait="_onoff"/> </string>
+		</rect>
 		<text name="controls_left_stick_label">
 			<visible> <copy src="parent()" trait="_page1"/> </visible>
 			<string> <copy src="strings()" trait="_leftstick"/> </string>
@@ -1069,7 +1085,7 @@ static const char kacControlsXML[] = R"XML(
 			<alpha> 255 </alpha>
 			<depth> 3 </depth>
 			<x> <copy src="parent()" trait="_left1"/> </x>
-			<y> <copy src="controls_controller_type_label" trait="y"/> <add src="controls_controller_type_label" trait="height"/> <add> 8 </add> </y>
+			<y> <copy src="controls_swap_sticks_label" trait="y"/> <add src="controls_swap_sticks_label" trait="height"/> <add> 8 </add> </y>
 		</text>
 		<text name="controls_left_stick_setting">
 			<visible> <copy src="parent()" trait="_page1"/> </visible>
@@ -1880,6 +1896,12 @@ bool ControlsMenu::Create()
         pMenu->SetOnOffText(pMenu->pTiles[6], bInvertYValues.uValue.b);
         if (Tile* pSwapLook = Tile::SearchForTileByID(pTile, 14))
             pMenu->SetOnOffText(pSwapLook, bSwapJoystickLookAxes.uValue.b);
+        if (pMenu->pTiles[7])
+        {
+            // On = stick functions swapped from defaults (move <-> look axes).
+            const bool bSwapped = (iJoystickMoveFrontBack.uValue.i == 6 && iJoystickMoveLeftRight.uValue.i == 3);
+            pMenu->SetOnOffText(pMenu->pTiles[7], bSwapped);
+        }
         if (!appMain->GetControls()->GetJoystickCount())
             pMenu->pTiles[7]->Set(Tile::eTarget, 1.0f);
         SInt32 iRow = 0;
