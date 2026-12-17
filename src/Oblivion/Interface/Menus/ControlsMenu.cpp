@@ -502,6 +502,14 @@ void ControlsMenu::DoIdle()
     {
         const char** control = psDevice[eCurrentDevice];
         pMenu->Set(Tile::eUser5, control ? *control : 0);
+        // Keep controller-type status/header in sync for mod-layout controls menus too.
+        {
+            const bool bGameController = port::InputPadIsController(0);
+            Controls* pControls = appMain->GetControls();
+            const bool bPadPresent = pControls && pControls->GetJoystickCount() > 0;
+            pMenu->Set(Tile::eUser15, !bPadPresent ? "No Controller" : (bGameController ? "Game Controller" : "JoyStick Controller"));
+            pMenu->Set(Tile::eUser7, bGameController ? "Controller" : (bPadPresent ? "Joystick" : "Controller"));
+        }
         for (NiTListIterator node = pTiles[3]->xChildren.GetHeadPos(); node;)
         {
             Tile* pchild = pTiles[3]->xChildren.GetNext(node);
@@ -1002,6 +1010,28 @@ static const char kacControlsXML[] = R"XML(
 			<_top> <copy src="parent()" trait="_top1"/> <add> 360 </add> </_top>
 			<string> <copy src="strings()" trait="_swapstickcontrols"/> </string>
 		</rect>
+		<text name="controls_controller_type_label">
+			<visible> <copy src="parent()" trait="_page1"/> </visible>
+			<string> Controller Type: </string>
+			<red> <copy src="ControlsMenu" trait="red"/> </red>
+			<green> <copy src="ControlsMenu" trait="green"/> </green>
+			<blue> <copy src="ControlsMenu" trait="blue"/> </blue>
+			<alpha> 255 </alpha>
+			<depth> 3 </depth>
+			<x> <copy src="parent()" trait="_left1"/> </x>
+			<y> <copy src="parent()" trait="_top1"/> <add> 420 </add> </y>
+		</text>
+		<text name="controls_controller_type_value">
+			<visible> <copy src="parent()" trait="_page1"/> </visible>
+			<string> <copy src="ControlsMenu" trait="user15"/> </string>
+			<red> <copy src="ControlsMenu" trait="red"/> </red>
+			<green> <copy src="ControlsMenu" trait="green"/> </green>
+			<blue> <copy src="ControlsMenu" trait="blue"/> </blue>
+			<alpha> 255 </alpha>
+			<depth> 3 </depth>
+			<x> <copy src="parent()" trait="_right1"/> <sub> <copy src="me()" trait="width"/> <div> 2 </div> </sub> </x>
+			<y> <copy src="controls_controller_type_label" trait="y"/> </y>
+		</text>
 		<text name="controls_left_stick_label">
 			<visible> <copy src="parent()" trait="_page1"/> </visible>
 			<string> <copy src="strings()" trait="_leftstick"/> </string>
@@ -1011,7 +1041,7 @@ static const char kacControlsXML[] = R"XML(
 			<alpha> 255 </alpha>
 			<depth> 3 </depth>
 			<x> <copy src="parent()" trait="_left1"/> </x>
-			<y> <copy src="parent()" trait="_top1"/> <add> 430 </add> </y>
+			<y> <copy src="controls_controller_type_label" trait="y"/> <add src="controls_controller_type_label" trait="height"/> <add> 8 </add> </y>
 		</text>
 		<text name="controls_left_stick_setting">
 			<visible> <copy src="parent()" trait="_page1"/> </visible>
@@ -1395,6 +1425,7 @@ static const SInt32 kiPadStart = 7;
 static const float kfTextRed = 117.0f, kfTextGreen = 59.0f, kfTextBlue = 33.0f;   // the menu's text colour
 // Text the game has no string for (the rest comes from its GMSTs).
 static const char* const kpPadHeader = "Controller";
+static const char* const kpJoyHeader = "Joystick";
 static const char* const kpPadDevice = "controller";
 static const char* const kpPadSensitivity = "Controller Sensitivity";
 static const char* const kpClear = "Clear";
@@ -1406,6 +1437,17 @@ static SInt32 s_iFitFrames;
 static const SInt32 kaiStickDir[4] = { 0, 4, 6, 2 };   // forward, back, left, right as psJoystick's directions
 static const SInt32 kaiColumnTrait[3] = { Tile::eUser12, Tile::eUser13, Tile::eUser14 };
 
+// Controller-type label shown on the Controls page (below "Switch sticks").
+// Uses existing pad-detection semantics: recognized SDL GameController vs raw joystick vs none.
+static const char* GetDetectedControllerType()
+{
+    Controls* pControls = appMain->GetControls();
+    const bool bPadPresent = pControls && pControls->GetJoystickCount() > 0;
+    if (!bPadPresent)
+        return "No Controller";
+    return port::InputPadIsController(0) ? "Game Controller" : "JoyStick Controller";
+}
+
 // The hotkeys keep their keys (Controls::SetControl refuses 1-8 and F1-F4): their keyboard cells only show them.
 static bool IsHotkeyAction(SInt32 aiAction)
 {
@@ -1416,6 +1458,11 @@ void ControlsMenu::RefreshBindings()
 {
     Controls* pControls = appMain->GetControls();
     bool bLeftMoves = iJoystickMoveLeftRight.uValue.i == 1;
+    // Only a real raw legacy joystick (present but not SDL GameController) uses Button N text.
+    // Default/no controller and recognized Game Controllers keep the existing Xbox glyph icons.
+    const bool bGameController = port::InputPadIsController(0);
+    const bool bPadPresent = pControls && pControls->GetJoystickCount() > 0;
+    const bool bRawJoystick = bPadPresent && !bGameController;
     for (NiTListIterator node = pTiles[eListRect]->xChildren.GetHeadPos(); node;)
     {
         Tile* pRow = pTiles[eListRect]->xChildren.GetNext(node);
@@ -1444,15 +1491,17 @@ void ControlsMenu::RefreshBindings()
         BSStringT<char> strPad;
         if (ucPad == 0xFF && eAction <= UACTN_SLDRIGHT)
         {
-            pIcon = kapPadIcon[bLeftMoves ? 8 : 9];   // the move stick, unbound actions it drives
+            // Show move-stick glyph for default/no-controller and Game Controller; raw joystick shows direction text.
+            if (!bRawJoystick)
+                pIcon = kapPadIcon[bLeftMoves ? 8 : 9];
             strPad.Set(psJoystick[kaiStickDir[eAction]] ? psJoystick[kaiStickDir[eAction]]->uValue.str : "", 0);
         }
         else if (ucPad == 0xFF)
             strPad.Set("--", 0);
-        else if (ucPad < 12)   // the Xbox layout numbering; the glyph art follows the pad (GamepadUI::GlyphTexture)
+        else if (!bRawJoystick && ucPad < 12)   // Xbox layout numbering; glyph art follows the pad
             pIcon = kapPadIcon[ucPad];
         else if (ucPad < pControls->GetButtonCount(0))
-            strPad.SPrintF("%s %d", sButton.String(), ucPad + 1);
+            strPad.SPrintF("%s %d", sButton.String(), ucPad + 1);   // raw joystick: show real button number
         else if (ucPad >= HAT_UP && ucPad < HAT_UP + 8 && psJoystick[ucPad - HAT_UP])
             strPad.Set(psJoystick[ucPad - HAT_UP]->uValue.str, 0);
         else
@@ -1472,6 +1521,8 @@ void ControlsMenu::RefreshBindings()
         pRow->Set(Tile::eBlue, kfTextBlue);
     }
     s_iFitFrames = 3;
+    pMenu->Set(Tile::eUser15, GetDetectedControllerType());   // status row below "Switch sticks"
+    pMenu->Set(Tile::eUser7, bGameController ? kpPadHeader : (pControls && pControls->GetJoystickCount() > 0 ? kpJoyHeader : kpPadHeader));
     if (bLeftMoves)
     {
         pMenu->Set(Tile::eUser2, sMove.String());
@@ -1535,6 +1586,12 @@ void ControlsMenu::IdleBindings()
     {
         s_iFitFrames--;
         FitColumns(pMenu, pTiles[eListRect]);
+    }
+    // Keep the detected-controller status row current (also updates after pad hotplug/reopen).
+    {
+        const bool bGameController = port::InputPadIsController(0);
+        pMenu->Set(Tile::eUser15, GetDetectedControllerType());
+        pMenu->Set(Tile::eUser7, bGameController ? kpPadHeader : (pControls && pControls->GetJoystickCount() > 0 ? kpJoyHeader : kpPadHeader));
     }
     if (bUpdate)
         RefreshBindings();
