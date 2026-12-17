@@ -530,14 +530,6 @@ void ControlsMenu::DoIdle()
     {
         const char** control = psDevice[eCurrentDevice];
         pMenu->Set(Tile::eUser5, control ? *control : 0);
-        // Keep controller-type status/header in sync for mod-layout controls menus too.
-        {
-            const bool bGameController = port::InputPadIsController(0);
-            Controls* pControls = appMain->GetControls();
-            const bool bPadPresent = pControls && pControls->GetJoystickCount() > 0;
-            pMenu->Set(Tile::eUser15, !bPadPresent ? "No Controller" : (bGameController ? "Game Controller" : "JoyStick Controller"));
-            pMenu->Set(Tile::eUser7, bGameController ? "Controller" : (bPadPresent ? "Joystick" : "Controller"));
-        }
         for (NiTListIterator node = pTiles[3]->xChildren.GetHeadPos(); node;)
         {
             Tile* pchild = pTiles[3]->xChildren.GetNext(node);
@@ -858,7 +850,6 @@ extern SettingT<GameSettingCollection> sOk;
 extern SettingT<INISettingCollection> fMouseSensitivity;
 // GLOBAL PC1.2.1 0x00B14F38 XB1.2.1 ? PC1.2 0x00B14F38 PC1.1 0x00AFDF9C PC1.0 0x00AE4844 XB1.0 ?. Name src: OR PDB
 extern SettingT<INISettingCollection> bInvertYValues;
-extern SettingT<INISettingCollection> bSwapJoystickLookAxes;
 
 #ifdef VIBLIVION_SDL
 // Built-in layout (game art and prefabs); split because MSVC caps one string literal at 16 KB.
