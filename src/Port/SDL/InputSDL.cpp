@@ -393,6 +393,11 @@ namespace port
             SDL_GameControllerRumble(s_apXPad[auiPad], ausLow, ausHigh, (ausLow || ausHigh) ? 5000 : 0);   // XInputManager stops it
     }
 
+    // Raw legacy joysticks: swap right-stick look axes for the 4-axis layout variant.
+    static bool s_bSwapJoystickLookAxes = false;
+
+    void InputSetSwapJoystickLookAxes(bool abSwap) { s_bSwapJoystickLookAxes = abSwap; }
+
 #ifdef __linux__
     static SInt32 s_iSteamDeck = -1;
 
@@ -571,11 +576,33 @@ namespace port
         SDL_Joystick* pStick = kPad.pJoystick;
         if (!pStick || !SDL_JoystickGetAttached(pStick))
             return false;
-        SInt32* apiAxes[6] = { &akState.lX, &akState.lY, &akState.lZ, &akState.lRx, &akState.lRy, &akState.lRz };
         int iAxes = SDL_JoystickNumAxes(pStick), iButtons = SDL_JoystickNumButtons(pStick);
         int iHats = SDL_JoystickNumHats(pStick);
-        for (int i = 0; i < iAxes && i < 6; ++i)
-            *apiAxes[i] = Axis(Unit(SDL_JoystickGetAxis(pStick, i)), fDz);
+        auto ReadAxis = [&](int iAxis) -> SInt32 { return Axis(Unit(SDL_JoystickGetAxis(pStick, iAxis)), fDz); };
+        if (iAxes >= 4)
+        {
+            // Common 4-axis generic/legacy layout (e.g. MegaWorld 07b5:0312): SDL axes 0=X,1=Y,2=RZ,3=Z.
+            // Engine look defaults read lZ (look left/right) and lRz (look up/down), so map right-stick X -> lZ
+            // and right-stick Y -> lRz (alias Rx/Ry like recognized GameControllers). "Swap look axes" handles
+            // the opposite 4-axis convention (X,Y,Z,RZ) by swapping the two right-stick axes.
+            const int iLookX = s_bSwapJoystickLookAxes ? 2 : 3;  // SDL axis used for horizontal look
+            const int iLookY = s_bSwapJoystickLookAxes ? 3 : 2;  // SDL axis used for vertical look
+            akState.lX = ReadAxis(0);
+            akState.lY = ReadAxis(1);
+            akState.lZ = akState.lRx = ReadAxis(iLookX);
+            akState.lRz = akState.lRy = ReadAxis(iLookY);
+            // Preserve any extra axes beyond the common 4 (rare) without overwriting look mapping.
+            if (iAxes > 4)
+                akState.alSlider[0] = ReadAxis(4);
+            if (iAxes > 5)
+                akState.alSlider[1] = ReadAxis(5);
+        }
+        else
+        {
+            SInt32* apiAxes[6] = {&akState.lX, &akState.lY, &akState.lZ, &akState.lRx, &akState.lRy, &akState.lRz};
+            for (int i = 0; i < iAxes && i < 6; ++i)
+                *apiAxes[i] = ReadAxis(i);
+        }
         for (int i = 0; i < iButtons && i < 32; ++i)
         {
             if (SDL_JoystickGetButton(pStick, i))

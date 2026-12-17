@@ -118,6 +118,7 @@ extern SettingT<INISettingCollection> iJoystickLookLeftRight;
 extern SettingT<INISettingCollection> fMouseSensitivity;
 // GLOBAL PC1.2.1 0x00B14F38 XB1.2.1 ? PC1.2 0x00B14F38 PC1.1 0x00AFDF9C PC1.0 0x00AE4844 XB1.0 ?. Name src: OR PDB
 extern SettingT<INISettingCollection> bInvertYValues;
+extern SettingT<INISettingCollection> bSwapJoystickLookAxes;
 // GLOBAL PC1.2.1 0x00B38EF0 XB1.2.1 ? PC1.2 0x00B38EF0 PC1.1 0x00AF8844 PC1.0 0x00ADF8B0 XB1.0 ?. Name src: OR PDB
 extern SettingT<GameSettingCollection> sConfirmReset1;
 // GLOBAL PC1.2.1 0x00B38EF8 XB1.2.1 ? PC1.2 0x00B38EF8 PC1.1 0x00AF85CC PC1.0 0x00ADF240 XB1.0 ?. Name src: OR PDB
@@ -227,6 +228,12 @@ void ControlsMenu::DoClick(SInt32 aiID, Tile* apTarget)
         InterfaceManager::PlayMenuSound(MENU_SOUND_NEXT_PREVIOUS);
         bInvertYValues.uValue.b = !bInvertYValues.uValue.b;
         SetOnOffText(apTarget, bInvertYValues);
+        break;
+    case 14:
+        // Toggle raw-joystick right-stick axis swap (X,Y,Z,RZ vs X,Y,RZ,Z 4-axis layouts).
+        InterfaceManager::PlayMenuSound(MENU_SOUND_NEXT_PREVIOUS);
+        bSwapJoystickLookAxes.uValue.b = !bSwapJoystickLookAxes.uValue.b;
+        SetOnOffText(apTarget, bSwapJoystickLookAxes);
         break;
     }
     if ((SInt32)aiID > 0xD && !bSuppress)
@@ -830,6 +837,7 @@ extern SettingT<GameSettingCollection> sOk;
 extern SettingT<INISettingCollection> fMouseSensitivity;
 // GLOBAL PC1.2.1 0x00B14F38 XB1.2.1 ? PC1.2 0x00B14F38 PC1.1 0x00AFDF9C PC1.0 0x00AE4844 XB1.0 ?. Name src: OR PDB
 extern SettingT<INISettingCollection> bInvertYValues;
+extern SettingT<INISettingCollection> bSwapJoystickLookAxes;
 
 #ifdef VIBLIVION_SDL
 // Built-in layout (game art and prefabs); split because MSVC caps one string literal at 16 KB.
@@ -1001,13 +1009,33 @@ static const char kacControlsXML[] = R"XML(
 			<_top> <copy src="controls_invert_y_label" trait="y"/> <sub> 12 </sub> </_top>
 			<string> <copy src="strings()" trait="_onoff"/> </string>
 		</rect>
+		<text name="controls_swap_look_label">
+			<visible> <copy src="parent()" trait="_page1"/> </visible>
+			<string> Swap Look Axes: </string>
+			<red> <copy src="ControlsMenu" trait="red"/> </red>
+			<green> <copy src="ControlsMenu" trait="green"/> </green>
+			<blue> <copy src="ControlsMenu" trait="blue"/> </blue>
+			<alpha> 255 </alpha>
+			<depth> 3 </depth>
+			<x> <copy src="parent()" trait="_left1"/> </x>
+			<y> <copy src="parent()" trait="_top1"/> <add> 340 </add> </y>
+		</text>
+		<rect name="controls_swap_look_button">
+			<include src="button_floating_2.xml"/>
+			<id> 14 </id>
+			<depth> 3 </depth>
+			<visible> <copy src="parent()" trait="_page1"/> </visible>
+			<_center_x> <copy src="parent()" trait="_right1"/> </_center_x>
+			<_top> <copy src="controls_swap_look_label" trait="y"/> <sub> 12 </sub> </_top>
+			<string> <copy src="strings()" trait="_onoff"/> </string>
+		</rect>
 		<rect name="controls_swap_button">
 			<include src="button_floating_2.xml"/>
 			<id> 8 </id>
 			<depth> 3 </depth>
 			<visible> <copy src="parent()" trait="_page1"/> </visible>
 			<_center_x> <copy src="parent()" trait="width"/> <div> 2 </div> </_center_x>
-			<_top> <copy src="parent()" trait="_top1"/> <add> 360 </add> </_top>
+			<_top> <copy src="parent()" trait="_top1"/> <add> 390 </add> </_top>
 			<string> <copy src="strings()" trait="_swapstickcontrols"/> </string>
 		</rect>
 		<text name="controls_controller_type_label">
@@ -1019,7 +1047,7 @@ static const char kacControlsXML[] = R"XML(
 			<alpha> 255 </alpha>
 			<depth> 3 </depth>
 			<x> <copy src="parent()" trait="_left1"/> </x>
-			<y> <copy src="parent()" trait="_top1"/> <add> 420 </add> </y>
+			<y> <copy src="parent()" trait="_top1"/> <add> 450 </add> </y>
 		</text>
 		<text name="controls_controller_type_value">
 			<visible> <copy src="parent()" trait="_page1"/> </visible>
@@ -1850,6 +1878,8 @@ bool ControlsMenu::Create()
 #endif
         pMenu->pTiles[4]->Set(Tile::eUser5, 0.0f);
         pMenu->SetOnOffText(pMenu->pTiles[6], bInvertYValues.uValue.b);
+        if (Tile* pSwapLook = Tile::SearchForTileByID(pTile, 14))
+            pMenu->SetOnOffText(pSwapLook, bSwapJoystickLookAxes.uValue.b);
         if (!appMain->GetControls()->GetJoystickCount())
             pMenu->pTiles[7]->Set(Tile::eTarget, 1.0f);
         SInt32 iRow = 0;

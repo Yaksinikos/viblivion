@@ -372,6 +372,9 @@
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiBinaryStream.h"
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiCriticalSection.h"
 #include "Port/Platform.h"
+#include "TESShared/Settings/XINISetting.h"
+
+extern SettingT<INISettingCollection> bSwapJoystickLookAxes;
 #if !defined(XENON) && !defined(VIBLIVION_SDL)
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
@@ -388,6 +391,8 @@ void Controls::Poll()
         EnableJoysticks(true);   // a controller was attached or removed
         BindUnboundXboxJoystick();
     }
+    // Raw-joystick look-axis swap (menu toggle) only affects non-gamecontroller pads.
+    port::InputSetSwapJoystickLookAxes(bSwapJoystickLookAxes.uValue.b && !port::InputPadIsController(0));
     for (SInt32 i = 0; i < joystickCount; ++i)
     {
         DIJOYSTATE* pState = joystickState[i];
