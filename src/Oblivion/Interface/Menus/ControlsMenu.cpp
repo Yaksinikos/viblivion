@@ -134,6 +134,14 @@ void ControlsMenu::DoClick(SInt32 aiID, Tile* apTarget)
     if (pActive)
         return;
 #ifdef VIBLIVION_SDL
+    // Raw-joystick look-axis swap toggle (id outside 1..13 slot range to avoid AttachTileByID collision).
+    if (aiID == 200 && !s_bModLayout)
+    {
+        InterfaceManager::PlayMenuSound(MENU_SOUND_NEXT_PREVIOUS);
+        bSwapJoystickLookAxes.uValue.b = !bSwapJoystickLookAxes.uValue.b;
+        SetOnOffText(apTarget, bSwapJoystickLookAxes);
+        return;
+    }
     if (aiID > 0xD && !s_bModLayout)
     {
         if (aiID < CELL_END && !bSuppress)
@@ -234,13 +242,8 @@ void ControlsMenu::DoClick(SInt32 aiID, Tile* apTarget)
         bInvertYValues.uValue.b = !bInvertYValues.uValue.b;
         SetOnOffText(apTarget, bInvertYValues);
         break;
-    case 14:
-        // Toggle raw-joystick right-stick axis swap (X,Y,Z,RZ vs X,Y,RZ,Z 4-axis layouts).
-        InterfaceManager::PlayMenuSound(MENU_SOUND_NEXT_PREVIOUS);
-        bSwapJoystickLookAxes.uValue.b = !bSwapJoystickLookAxes.uValue.b;
-        SetOnOffText(apTarget, bSwapJoystickLookAxes);
-        break;
     }
+    // Option toggles are handled above/early-return; only control-mapping rows become active.
     if ((SInt32)aiID > 0xD && !bSuppress)
         MakeActiveTile(apTarget);
 }
@@ -274,10 +277,23 @@ bool ControlsMenu::DoGamepad(Interface::enumGamepadButtons aeButton, float afVal
         return false;
     if (!bTable)
     {
-        if (aeButton != Interface::eButtonX)
-            return false;
-        DoClick(9, pTiles[eMore]);
-        return true;
+        if (aeButton == Interface::eButtonX)
+        {
+            DoClick(9, pTiles[eMore]);
+            return true;
+        }
+        // Page-1 option toggles (Invert Y / Swap sticks / Swap look axes).
+        if (aeButton == Interface::eButtonA)
+        {
+            Tile* pFocus = InterfaceManager::Instance(false, true)->GetCurrentFocusTarget();
+            SInt32 iID = pFocus && pFocus->GetMenu() == this ? (SInt32)pFocus->GetFloat(Tile::eID) : 0;
+            if (iID == 7 || iID == 8 || iID == 200)
+            {
+                DoClick(iID, pFocus);
+                return true;
+            }
+        }
+        return false;
     }
     Tile* pFocus = InterfaceManager::Instance(false, true)->GetCurrentFocusTarget();
     SInt32 iID = pFocus && pFocus->GetMenu() == this ? (SInt32)pFocus->GetFloat(Tile::eID) : 0;
@@ -1049,7 +1065,7 @@ static const char kacControlsXML[] = R"XML(
 		</text>
 		<rect name="controls_swap_look_button">
 			<include src="button_floating_2.xml"/>
-			<id> 14 </id>
+			<id> 200 </id>
 			<depth> 3 </depth>
 			<visible> <copy src="parent()" trait="_page1"/> </visible>
 			<_center_x> <copy src="parent()" trait="_right1"/> </_center_x>
@@ -1567,6 +1583,9 @@ void ControlsMenu::RefreshBindings()
     s_iFitFrames = 3;
     pMenu->Set(Tile::eUser15, GetDetectedControllerType());   // status row below "Switch sticks"
     pMenu->Set(Tile::eUser7, bGameController ? kpPadHeader : (pControls && pControls->GetJoystickCount() > 0 ? kpJoyHeader : kpPadHeader));
+    // Keep option-toggle labels in sync (also covers menu-open before first click).
+    if (Tile* pSwapLook = Tile::SearchForTileByID(pMenu->GetMenuTile(), 200))
+        SetOnOffText(pSwapLook, bSwapJoystickLookAxes.uValue.b);
     if (bLeftMoves)
     {
         pMenu->Set(Tile::eUser2, sMove.String());
@@ -1636,6 +1655,9 @@ void ControlsMenu::IdleBindings()
         const bool bGameController = port::InputPadIsController(0);
         pMenu->Set(Tile::eUser15, GetDetectedControllerType());
         pMenu->Set(Tile::eUser7, bGameController ? kpPadHeader : (pControls && pControls->GetJoystickCount() > 0 ? kpJoyHeader : kpPadHeader));
+        // Keep toggle label in sync on menu open (XML placeholder is "On/Off" until set).
+        if (Tile* pSwapLook = Tile::SearchForTileByID(pMenu->GetMenuTile(), 200))
+            SetOnOffText(pSwapLook, bSwapJoystickLookAxes.uValue.b);
     }
     if (bUpdate)
         RefreshBindings();
@@ -1894,7 +1916,8 @@ bool ControlsMenu::Create()
 #endif
         pMenu->pTiles[4]->Set(Tile::eUser5, 0.0f);
         pMenu->SetOnOffText(pMenu->pTiles[6], bInvertYValues.uValue.b);
-        if (Tile* pSwapLook = Tile::SearchForTileByID(pTile, 14))
+        // Initialise option toggle labels (XML default is the "_onoff" placeholder string).
+        if (Tile* pSwapLook = Tile::SearchForTileByID(pMenu->GetMenuTile(), 200))
             pMenu->SetOnOffText(pSwapLook, bSwapJoystickLookAxes.uValue.b);
         if (pMenu->pTiles[7])
         {
