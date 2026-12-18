@@ -103,7 +103,7 @@ static bool VoiceDebugEnabled()
     static SInt32 siEnabled = -1;
     if (siEnabled < 0)
     {
-        const char* pValue = getenv("TES4_VOICE_DEBUG");
+        const char* pValue = getenv("VIBLIVION_VOICE_DEBUG");
         siEnabled = (pValue && *pValue && strcmp(pValue, "0") != 0) ? 1 : 0;
     }
     return siEnabled != 0;

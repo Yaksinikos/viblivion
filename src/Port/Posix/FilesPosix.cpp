@@ -1699,8 +1699,6 @@ namespace port
         // Names without a separator are folders below this root; Resolve keeps its case free.
         const char* pRoot = getenv("VIBLIVION_MODS");
         if (!pRoot || !*pRoot)
-            pRoot = getenv("TES4_MODS");  // the old name
-        if (!pRoot || !*pRoot)
             pRoot = "Mods";  // beside Data, in the folder the game runs from
         std::string kIni = Resolve(apIniPath ? apIniPath : "Oblivion.ini");
         size_t uiSlash = kIni.find_last_of('/');
