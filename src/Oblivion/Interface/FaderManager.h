@@ -54,6 +54,11 @@ public:
     // Name & args src: OR PDB.
     // FUNCTION PC1.2.1 0x005732D0 XB1.2.1 0x822CB588 PC1.2 0x005731F0 PC1.1 0x00566540 PC1.0 0x00566720 XB1.0 ?.
     void CreateFader(FADER_ENUM aeFader, float afFadeSpeed);
+#ifdef VIBLIVION
+    // Shutdown only: detaches every fader node and forgets it, before the menu scene graph that holds
+    // the fader roots is freed. A menu still open at quit (Rest/Wait) removes its fader in its destructor.
+    void ReleaseFaders();
+#endif
     // Whether a fader is showing and fully faded in.
     // Name & args src: OR PDB.
     // FUNCTION PC1.2.1 0x00572E30 XB1.2.1 ? PC1.2 0x00572D50 PC1.1 0x005660D0 PC1.0 0x005662B0 XB1.0 ?.

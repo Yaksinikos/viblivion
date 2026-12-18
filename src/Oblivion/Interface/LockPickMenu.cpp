@@ -100,6 +100,9 @@ void LockPickMenu::Close()
                 {
                     menu->Lock.Tumblers[i].psoundHand->Release();
                     delete menu->Lock.Tumblers[i].psoundHand;
+#ifdef VIBLIVION  // DoIdle keeps polling the handles while the menu fades out
+                    menu->Lock.Tumblers[i].psoundHand = 0;
+#endif
                 }
             }
             tile->Set(0x1772, 2.0f);

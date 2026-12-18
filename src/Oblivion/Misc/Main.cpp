@@ -4801,6 +4801,11 @@ int WINAPI WinMain(HINSTANCE hInInstance, HINSTANCE hPrevInstance, LPSTR pCmdLin
     PathBuilder::Release();
     PathHigh::ClearCachedStraightPaths();
     PathHigh::ClearCachedStandPoints();
+#ifdef VIBLIVION
+    // The fader roots live in the menu scene graph freed below; a menu still open at quit removes its fader later.
+    if (pFaderManager)
+        pFaderManager->ReleaseFaders();
+#endif
     Main::FreeMenuRootNode();
     Main::FreeMenuRootNode3D();
     SpectatorEventsRunning.RemoveAllSpectatorEvents();
@@ -6385,6 +6390,11 @@ bool Main::ResetDeviceCallback(bool abBeforeReset, void* apData)
 		if (pPool)
 			pPool->ClearAllQueries();
 
+#ifdef VIBLIVION
+		// Cell masks keep their locks across reset. Only the combined render target
+		// needs to be redrawn when the exterior is next visible.
+		GridCellArray::SetRecreateCanopyShadowMaskTexture(true);
+#else
 		SInt32 iSize = tes->GetGridCellA()->GetDimension();
 		for (SInt32 x = 0; x < iSize; x++)
 		{
@@ -6401,6 +6411,7 @@ bool Main::ResetDeviceCallback(bool abBeforeReset, void* apData)
 				}
 			}
 		}
+#endif
 
 		if (Main::spMenuBGTexture)
 		{

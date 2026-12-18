@@ -205,6 +205,25 @@ void FaderManager::RemoveFader(FADER_ENUM aeFader, bool abForce)
     }
 }
 
+#ifdef VIBLIVION
+// Quit with the Rest/Wait menu open: WinMain frees the menu scene graph (Main::FreeMenuRootNode) before
+// Interface::Free. That deletes the fader nodes but leaves FaderData[].pRoot pointing at them, and
+// ~SleepWaitMenu then calls RemoveFader, which calls DetachChild through the deleted node's null parent.
+void FaderManager::ReleaseFaders()
+{
+    for (SInt32 i = 0; i < 3; i++)
+    {
+        FADER_DATA* pFader = &FaderData[i];
+        NiNode* pRoot = pFader->pRoot;
+        pFader->pRoot = 0;
+        pFader->fAlpha = 0.0f;
+        pFader->bFadingIn = false;
+        if (pRoot && ((NiAVObject*)pRoot)->GetParent())
+            ((NiAVObject*)pRoot)->GetParent()->DetachChild((NiAVObject*)pRoot);
+    }
+}
+#endif
+
 // Name & args src: OR PDB.
 // FUNCTION PC1.2.1 0x00572DF0 XB1.2.1 ? PC1.2 0x00572D10 PC1.1 0x00566090 PC1.0 0x00566270 XB1.0 ?.
 bool FaderManager::IsFadingIn(FADER_ENUM aeFader)

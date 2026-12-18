@@ -11,6 +11,9 @@
 #include "TESShared/MessageHandler.h"
 #include <stdio.h>
 #include "TESShared/BSBipNode.h"
+#ifdef VIBLIVION
+#include "TESShared/BSTimer.h"
+#endif
 #include "TESShared/FaceGen/BSFaceGenAnimationData.h"
 #include "TESShared/FaceGen/BSFaceGenManager.h"
 #include "TESShared/FaceGen/BSFaceGenMorph.h"
@@ -428,7 +431,12 @@ void BSFaceGenNiNode::UpdateDownwardPass(float afTime, bool abUpdateControllers)
             NiNode* pParent = m_pkParent;
             NiMatrix3 rotmods = NiMatrix3::IDENTITY;
             NiMatrix3 rottrack = NiMatrix3::IDENTITY;
+#ifdef VIBLIVION
+            // Match the body's frame delta. The FaceGen clock can stand still for several frames at high FPS.
+            rottrack = ((BSFaceGenAnimationData*)GetAnimationData())->GetHeadTrackRotation(appTimer.GetSeconds(), pParent);
+#else
             rottrack = ((BSFaceGenAnimationData*)GetAnimationData())->GetHeadTrackRotation((iCurrentFaceGenTime - iLastFaceGenTime) * 0.001f, pParent);
+#endif
             ((BSFaceGenAnimationData*)GetAnimationData())->GetModifierValuesAsRotation(rotmods);
             NiNode* pRotated = m_pkParent;
             pRotated->SetWorldRotate(pRotated->GetWorldRotate() * rottrack * rotmods);

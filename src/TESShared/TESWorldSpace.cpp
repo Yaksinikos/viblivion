@@ -1814,6 +1814,29 @@ void TESWorldSpace::RemoveFromPersistentRefData(TESObjectREFR* apRef)
             BSSimpleList<TESObjectREFR*>* preflist = 0;
             FixedPersistentRefMap.GetAt(key, preflist);
             BSSimpleList<TESObjectREFR*>* list = preflist;
+#ifdef VIBLIVION
+            // The map is keyed by the cell the reference was in when it was added. Script moves (MoveTo,
+            // PositionCell, PositionWorld) set the new position before they take the reference out of its old
+            // world, so the key computed here can be the new cell's. The old entry then stayed behind, and the old
+            // cell claimed the reference again whenever it loaded: a reference parented in one worldspace but owned
+            // by another one's persistent cell. Fall back to finding the entry wherever it is.
+            if (!list || !list->IsInList(apRef))
+            {
+                void* it = FixedPersistentRefMap.GetFirstPos();
+                while (it)
+                {
+                    UInt32 uiKey = 0;
+                    BSSimpleList<TESObjectREFR*>* pkList = 0;
+                    FixedPersistentRefMap.GetNext(it, uiKey, pkList);
+                    if (pkList && pkList->IsInList(apRef))
+                    {
+                        key = uiKey;
+                        list = pkList;
+                        break;
+                    }
+                }
+            }
+#endif
             if (list)
             {
                 list->Remove(apRef);

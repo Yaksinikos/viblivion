@@ -65,6 +65,7 @@
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiFile.h"
 #include <math.h>
 #include <new>
+#include "Oblivion/BSFogProperty.h"
 #include "Oblivion/Magic/MagicShaderHitEffect.h"
 #include "SDK/BSMemory/MemoryHeap.h"
 #include <stdio.h>
@@ -252,8 +253,16 @@ NiPointer<NiPropertyState> NiAVObject::PushLocalProperties(NiPropertyState* pkPa
         NiPointer<NiProperty>* element = &kPos->m_element;
         kPos = kPos->m_pkNext;
         NiProperty* property = *element;
-        if (property && property->Type() <= 10)
-            spState->m_aspProps[property->Type()] = property;
+        if (!property)
+            continue;
+        const int type = property->Type();
+#ifdef VIBLIVION
+        // Some NIFs carry a plain NiFogProperty. Keep the inherited scene fog
+        // since the lighting shaders read BSFogProperty's extra Start and End fields.
+        if (type == NiProperty::FOG && !NiIsKindOf(BSFogProperty, property))
+            continue;
+#endif
+        spState->SetAt(type, property);
     }
     PropertyStateCrit.Unlock();
     return spState;

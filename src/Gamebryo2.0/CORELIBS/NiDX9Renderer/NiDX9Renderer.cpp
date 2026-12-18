@@ -6208,6 +6208,12 @@ bool NiDX9Renderer::Recreate()
         NiDX9RenderedTextureData* pkTexData;
         m_kRenderedTextures.GetNext(kPos, pkRenderedTex, pkTexData);
 
+#ifdef VIBLIVION
+        // CreateSurf uses D3DPOOL_MANAGED for non-target textures. Cells outside the
+        // active grid can still hold locks on these masks when the window is resized.
+        if (pkTexData && !pkRenderedTex->m_ucUnrecovered3C)
+            continue;
+#endif
         PurgeTexture(pkRenderedTex);
 
         m_kRenderedTextures.SetAt(pkRenderedTex, 0);

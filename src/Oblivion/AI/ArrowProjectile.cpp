@@ -951,9 +951,15 @@ void ArrowProjectile::LoadGame(UInt32 aiFlags, UInt32 aiCurrentFlags)
         }
         if (psCollisionData->eCollisionType == STATE_STICK_REF || psCollisionData->eCollisionType == STATE_STICK_ACTOR)
         {
+#ifdef VIBLIVION  // 4-byte form ID into the pointer-sized slot: a 0 ID left stack bytes in the high half
+            UInt32 icollideeID = 0;
+            LoadNumericID(&icollideeID, 4);
+            psCollisionData->pCollidee = (TESObjectREFR*)(uintptr_t)icollideeID;
+#else
             TESObjectREFR* ref;
             LoadNumericID((UInt32*)&ref, 4);
             psCollisionData->pCollidee = ref;
+#endif
             if (pSaveLoadGame->GetCurrentVersion() >= 0x20)
             {
                 UInt16 icollisionObjectCount;

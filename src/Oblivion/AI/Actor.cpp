@@ -16030,7 +16030,7 @@ void Actor::Update(float afDelta)
                     pbhkCharCont->eWantState = HK_CHARACTER_ON_GROUND;
                 }
             }
-            else if (benteringWater && pbhkCharCont->fFallTime >= 0.5f && pbhkCharCont->OutVelocity(2) < -1.0f)
+            else if (benteringWater && pbhkCharCont->fFallTime > 0.5f && pbhkCharCont->OutVelocity(2) < -1.0f)
             {
                 float speed = pbhkCharCont->OutVelocity(2);
                 float volume = 1.0f;
