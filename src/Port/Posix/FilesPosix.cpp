@@ -821,10 +821,8 @@ namespace
         bool bData = UnderData(f->kDir);
         if (bData || UnderLayer(f->kDir))
         {
-            std::string kFindKey = f->kDir;
-            for (size_t i = 0; i < kFindKey.size(); ++i)
-                kFindKey[i] =
-                    (kFindKey[i] >= 'A' && kFindKey[i] <= 'Z') ? (char)(kFindKey[i] - 'A' + 'a') : kFindKey[i];
+            // The same canonical key form as the layer cache, so one folder has one listing whatever its casing.
+            std::string kFindKey = LowerKey(f->kDir);
             std::lock_guard<std::mutex> kFind(g_kFindLock);
             if (!g_pFindLists)
                 g_pFindLists = new std::unordered_map<std::string, FindList>;
@@ -1410,7 +1408,8 @@ namespace
     {
         std::string s = akLine;
         Trim(s);
-        if (s.empty() || s[0] == ';')
+        // ';' and '#' both start a comment, the rule every list reader here and on Windows follows.
+        if (s.empty() || s[0] == ';' || s[0] == '#')
             return false;
         size_t e = s.find('=');
         if (e == std::string::npos)
@@ -1670,11 +1669,11 @@ DWORD GetPrivateProfileSectionNamesA(LPSTR lpszReturnBuffer, DWORD nSize, LPCSTR
     return GetPrivateProfileStringA(0, 0, 0, lpszReturnBuffer, nSize, lpFileName);
 }
 
-// One section's entries in line order, as the double null terminated list GetPrivateProfileSection returns: the
-// values of its lpKeyName lines, or, with no key given, its lines that are not assignments. ';' and '#' comments.
-// Unlike GetPrivateProfileString, which stops at the first match, this keeps every line, so one repeated key, or a
-// bare name per line, can carry a list. The order of the file is the order of the list.
-DWORD GetPrivateProfileListA(LPCSTR lpAppName, LPCSTR lpKeyName, LPSTR lpReturnedString, DWORD nSize, LPCSTR lpFileName)
+// The reader the list APIs share: one section's entries in line order as strings. ';' and '#' comments, a repeated
+// key keeps every value, and with no key the lines that are not assignments are the list. A missing section, a
+// missing file and an empty section all give an empty list. Unlike GetPrivateProfileString, which stops at the
+// first match, this keeps every line. The order of the file is the order of the list.
+std::vector<std::string> SectionList(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpFileName)
 {
     std::string kPath = Resolve(lpFileName);
     std::lock_guard<std::mutex> l(g_kIniLock);
@@ -1704,19 +1703,21 @@ DWORD GetPrivateProfileListA(LPCSTR lpAppName, LPCSTR lpKeyName, LPSTR lpReturne
         if (!kBare.empty() && kBare[0] != ';' && kBare[0] != '#')
             kList.push_back(kBare);
     }
-    return CopyList(kList, lpReturnedString, nSize);
+    return kList;
+}
+
+// The same entries as the double null terminated list GetPrivateProfileSection returns, truncated to nSize.
+DWORD GetPrivateProfileListA(LPCSTR lpAppName, LPCSTR lpKeyName, LPSTR lpReturnedString, DWORD nSize, LPCSTR lpFileName)
+{
+    return CopyList(SectionList(lpAppName, lpKeyName, lpFileName), lpReturnedString, nSize);
 }
 
 // The same list as strings, for the port's own use. A section that is missing, or holds nothing, gives an empty list.
+// It is the shared reader directly: serializing into a fixed buffer only to split it out again needs a large
+// temporary and silently drops the entries that do not fit.
 std::vector<std::string> ProfileList(LPCSTR lpAppName, LPCSTR lpKeyName, const std::string& akPath)
 {
-    std::vector<std::string> kNames;
-    std::vector<char> kBuffer(0x10000);
-    if (!GetPrivateProfileListA(lpAppName, lpKeyName, kBuffer.data(), (DWORD)kBuffer.size(), akPath.c_str()))
-        return kNames;
-    for (char* p = kBuffer.data(); *p; p += strlen(p) + 1)
-        kNames.push_back(p);
-    return kNames;
+    return SectionList(lpAppName, lpKeyName, akPath.c_str());
 }
 
 namespace port
