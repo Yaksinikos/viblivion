@@ -1,6 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/FileIO/Archive.cpp).
 // Both diagnostic pushes reference the same pooled string.
+#ifdef VIBLIVION
 #include "Port/Platform.h"
+#endif
 #include "BSShared/BSArchive.h"
 #include "Gamebryo2.0/CORELIBS/NiAnimation/NiBoneLODController.h"
 #include "Gamebryo2.0/CORELIBS/NiCollision/NiBoundingVolume.h"
@@ -696,35 +698,43 @@ bool ArchiveManager::OpenMasterArchives()
     char pPlugName[260];
     char pPluginsTxtPath[260];
     sprintf(pPluginsTxtPath, "%sPlugins.txt", BSUtilities::pLocalAppDataPath);
-    FILE* pPlugins = NULL;
 #ifdef VIBLIVION
     // Loadorder.ini replaces Plugins.txt for plugin selection; use it as the plugin-BSA source too so a stale
     // Plugins.txt cannot block or mix in the wrong plugin archives.
+    FILE* pPlugins = NULL;
     if (bOrderFile)
     {
         SendInitFlowMessage("Loadorder.ini present, skipping Plugins.txt for plugin BSAs");
     }
     else
-#endif
-    {
         pPlugins = fopen(pPluginsTxtPath, "r");
-    }
+#else
+    FILE* pPlugins = fopen(pPluginsTxtPath, "r");
+#endif
     if (pPlugins)
     {
         while (!feof(pPlugins))
         {
+#ifdef VIBLIVION
             if (!fgets(pPlugName, sizeof(pPlugName), pPlugins))
                 break;
+#else
+            fgets(pPlugName, sizeof(pPlugName), pPlugins);
+#endif
             if (pPlugName[0] == '#' || !pPlugName[0] || pPlugName[0] == '\n')
                 continue;
-            // Trim line endings; fgets leaves them and they break extension checks.
-            size_t uiLen = strlen(pPlugName);
-            while (uiLen > 0 && (pPlugName[uiLen - 1] == '\n' || pPlugName[uiLen - 1] == '\r' || pPlugName[uiLen - 1] == ' ' || pPlugName[uiLen - 1] == '\t'))
+#ifdef VIBLIVION
+            // Trim line endings and spaces; fgets leaves them and they break extension checks.
+            UInt32 uiLen = (UInt32)strlen(pPlugName);
+            while (uiLen > 0 && (pPlugName[uiLen - 1] == '\n' || pPlugName[uiLen - 1] == '\r' ||
+                   pPlugName[uiLen - 1] == ' ' || pPlugName[uiLen - 1] == '\t'))
                 pPlugName[--uiLen] = 0;
             if (!uiLen)
                 continue;
+#endif
 
 #if OBLIVION_VERSION < OBLIVION_1_2_0214
+#ifdef VIBLIVION
             // 1.2 change: plugin archives were found by wildcard per .esp; before, each .esp or .esm line
             // named exactly one .bsa that was added when it existed.
             char* pext = NULL;
@@ -741,15 +751,39 @@ bool ArchiveManager::OpenMasterArchives()
             if (_access(pPlugArchivePath, 0) == -1)
                 continue;
             {
-                size_t uiCur = strlen(pstring);
-                size_t uiAdd = strlen(pPlugName);
+                UInt32 uiCur = (UInt32)strlen(pstring);
+                UInt32 uiAdd = (UInt32)strlen(pPlugName);
                 if (uiCur + uiAdd + 3 < 0x8000)
                 {
-                    if (uiCur > 0) { strcat(pstring, ", "); uiCur += 2; }
+                    if (uiCur > 0)
+                    {
+                        strcat(pstring, ", ");
+                        uiCur += 2;
+                    }
                     strcat(pstring, pPlugName);
                 }
             }
 #else
+            // 1.2 change: plugin archives were found by wildcard per .esp; before, each .esp or .esm line
+            // named exactly one .bsa that was added when it existed.
+            char* pext = strstr(pPlugName, ".esp");
+            if (!pext)
+                pext = strstr(pPlugName, ".esm");
+            if (!pext)
+                continue;
+            strcpy(pext, ".bsa");
+
+            strcpy(pPlugArchivePath, "Data\\");
+            strcat(pPlugArchivePath, pPlugName);
+            if (_access(pPlugArchivePath, 0) == -1)
+                continue;
+            if (pstring[strlen(pstring) - 2] == '\n')
+                pstring[strlen(pstring) - 2] = 0;
+            strcat(pstring, ", ");
+            strcat(pstring, pPlugName);
+#endif
+#else
+#ifdef VIBLIVION
             char* pext = NULL;
             if (uiLen > 4 && _stricmp(pPlugName + uiLen - 4, ".esp") == 0)
                 pext = pPlugName + uiLen - 4;
@@ -767,18 +801,42 @@ bool ArchiveManager::OpenMasterArchives()
                 continue;
             do
             {
-                size_t uiCur = strlen(pstring);
-                size_t uiAdd = strlen(findData.name);
+                UInt32 uiCur = (UInt32)strlen(pstring);
+                UInt32 uiAdd = (UInt32)strlen(findData.name);
                 if (uiCur + uiAdd + 3 >= 0x8000)
                     break;
-                if (uiCur > 0) strcat(pstring, ", ");
+                if (uiCur > 0)
+                    strcat(pstring, ", ");
                 strcat(pstring, findData.name);
             }
             while (_findnext64i32(hFile, &findData) == 0);
             _findclose(hFile);
+#else
+            char* pext = strstr(pPlugName, ".esp");
+            if (!pext)
+                continue;
+            strcpy(pext, "*.bsa");
+
+            strcpy(pPlugArchivePath, "Data\\");
+            strcat(pPlugArchivePath, pPlugName);
+            struct _finddata64i32_t findData;
+            intptr_t hFile = _findfirst64i32(pPlugArchivePath, &findData);
+            if (hFile == -1)
+                continue;
+            do
+            {
+                if (pstring[strlen(pstring) - 2] == '\n')
+                    pstring[strlen(pstring) - 2] = 0;
+                strcat(pstring, ", ");
+                strcat(pstring, findData.name);
+            }
+            while (_findnext64i32(hFile, &findData) == 0);
+#endif
 #endif
         }
+#ifdef VIBLIVION
         fclose(pPlugins);
+#endif
     }
 
 #ifdef VIBLIVION

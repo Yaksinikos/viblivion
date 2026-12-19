@@ -1,5 +1,7 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/FileIO/FileFinder.cpp).
+#ifdef VIBLIVION
 #include "Port/Platform.h"
+#endif
 #include "BSShared/BSArchive.h"
 #include "TESShared/FileIO/BSFileLoader.h"
 #include "Gamebryo2.0/CORELIBS/NiMain/NiObject.h"
@@ -255,7 +257,8 @@ FileFinder::FILE_LOCATION FileFinder::LookForFile(char* apFilePath, UInt32 aiFla
             return HARDDRIVE;
         // Many callers pass asset paths without the Data\ prefix (e.g. "Textures\..."); check the Data-relative
         // mod location too so mod-only loose files are not hidden by the BSA.
-        if (apFilePath && *apFilePath && _strnicmp(apFilePath, "Data\\", 5) && _strnicmp(apFilePath, "Data/", 5) && !(apFilePath[0] && apFilePath[1] == ':'))
+        if (apFilePath && *apFilePath && _strnicmp(apFilePath, "Data\\", 5) &&
+            _strnicmp(apFilePath, "Data/", 5) && !(apFilePath[0] && apFilePath[1] == ':'))
         {
             char acDataPath[260];
             snprintf(acDataPath, sizeof(acDataPath), "Data\\%s", apFilePath);

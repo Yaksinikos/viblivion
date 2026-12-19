@@ -470,7 +470,7 @@ TESDataHandler::TESDataHandler()
     bHasDesiredFiles = 1;
     memset(pFileIndex, 0, sizeof(pFileIndex));
 #ifdef VIBLIVION
-    pLoadOrder = 0;
+    pLoadOrder = NULL;
 #endif
     pObjectList = new TESObjectList(1);
     pRegionList = new TESRegionList(true);
@@ -740,7 +740,7 @@ TESDataHandler::~TESDataHandler()
     pIdleManager = 0;
 #ifdef VIBLIVION
     delete[] pLoadOrder;
-    pLoadOrder = 0;
+    pLoadOrder = NULL;
     TESForm::ScopedAllFormsLock kAllFormsLock;
 #endif
     TESForm::allForms.RemoveAll();
@@ -1300,7 +1300,7 @@ SInt32 TESDataHandler::CompileFiles(bool abDownloadedContentOnly, bool abUpdateP
 #ifdef VIBLIVION
     // The scan of the folders orders the files by time stamp, so the list order is restored here, on every compile.
     // With Loadorder.ini this is strict: unlisted files stay unchecked and are never compiled.
-    const bool bLoadOrder = pLoadOrder != 0;
+    const bool bLoadOrder = pLoadOrder != NULL;
     ApplyLoadOrder();
 #endif
     SetSaveLoad(true);
@@ -1330,7 +1330,9 @@ SInt32 TESDataHandler::CompileFiles(bool abDownloadedContentOnly, bool abUpdateP
         pfile->GenIndexTable(GetFileList(), true);
         if (!pfile->IsFileVersionTooHigh())
         {
+#ifdef VIBLIVION
             bool bDisabledByMaster = false;
+#endif
             UInt32 count = pfile->GetMasterCount();
             for (UInt32 index = 0; index < count; index++)
             {
@@ -1358,11 +1360,13 @@ SInt32 TESDataHandler::CompileFiles(bool abDownloadedContentOnly, bool abUpdateP
 #endif
                 psearch->SetChecked(true);
             }
+#ifdef VIBLIVION
             if (bDisabledByMaster)
             {
                 pfile->SetChecked(false);
                 continue;
             }
+#endif
         }
         else
             pfile->SetChecked(false);
