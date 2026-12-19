@@ -21,6 +21,9 @@ namespace port
     void SetModList(const char* apIniPath);
     // Whether a file the game asks for exists in one of those folders.
     bool IsModLayerFile(const char* apPath);
+    // Where the mods tree holds a file the layers did not answer with: the mod folder that holds it, or an empty name
+    // when it lies loose under the mods root. A start-up report about a list the game cannot use; it reads nothing.
+    bool FindModFileOutsideLayers(const char* apName, char* acFolder, UInt32 auiSize);
     // The path of a list file beside the Oblivion.ini SetModList was given; false when there is no such file.
     bool UserFilePath(const char* apName, char* acPath, UInt32 auiSize);
     // One section of such a file, in line order, as a double null terminated list: the values of its apKey lines,

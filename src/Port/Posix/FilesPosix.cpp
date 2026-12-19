@@ -1849,6 +1849,60 @@ void SetModList(const char* apIniPath)
         PortLog("  %d: %s\n", (int)(i + 1), g_kModLayers[i].c_str());
 }
 
+// A mod folder stands in for Data, so a file the layers did not answer with is either in a folder the list does not
+// switch on, or where no mod folder is: loose under the mods root. Both are only ever the case after a miss, so the
+// scan runs once per name nobody can read, and it reports instead of opening: an unswitched mod is unswitched.
+bool FindModFileOutsideLayers(const char* apName, char* acFolder, UInt32 auiSize)
+{
+    if (!apName || !*apName || !acFolder || auiSize == 0)
+        return false;
+
+    // the name relative to the mods root, without a Data prefix and with the separators of this side
+    char acRest[0x104];
+    size_t uiFrom = (!_strnicmp(apName, "Data\\", 5) || !_strnicmp(apName, "Data/", 5)) ? 5 : 0;
+    size_t uiLen = 0;
+    for (; apName[uiFrom + uiLen] && uiLen + 1 < sizeof(acRest); ++uiLen)
+        acRest[uiLen] = apName[uiFrom + uiLen] == '\\' ? '/' : apName[uiFrom + uiLen];
+    acRest[uiLen] = 0;
+    if (!*acRest)
+        return false;
+
+    const char* pRoot = getenv("VIBLIVION_MODS");
+    if (!pRoot || !*pRoot)
+        pRoot = "Mods";  // beside Data, in the folder the game runs from
+    std::string kRoot = Resolve(pRoot);
+
+    acFolder[0] = 0;
+    DIR* pDir = opendir(kRoot.c_str());
+    if (!pDir)
+        return false;
+    bool bLoose = false;
+    char acTry[0x400];
+    while (dirent* pEntry = readdir(pDir))
+    {
+        if (pEntry->d_name[0] == '.')
+            continue;
+        struct stat kStat;
+        snprintf(acTry, sizeof(acTry), "%s/%s", kRoot.c_str(), pEntry->d_name);
+        if (stat(acTry, &kStat) != 0)
+            continue;
+        if (S_ISDIR(kStat.st_mode))
+        {
+            snprintf(acTry, sizeof(acTry), "%s/%s/%s", kRoot.c_str(), pEntry->d_name, acRest);
+            if (access(acTry, F_OK) != -1)
+            {
+                snprintf(acFolder, auiSize, "%s", pEntry->d_name);
+                closedir(pDir);
+                return true;
+            }
+        }
+        else if (!strcasecmp(pEntry->d_name, acRest))
+            bLoose = true;
+    }
+    closedir(pDir);
+    return bLoose;
+}
+
     void FlushIniWrites()
     {
         if (!g_bIniDirty.exchange(false))
