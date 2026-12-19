@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/TESDataHandler.cpp).
 #include "Port/Platform.h"
+#ifdef VIBLIVION
+#include "Port/FindOverlay.h"
+#endif
 #include "BSShared/BSAssert.h"
 #include "BSHavok/bhkBlendController.h"
 #include "BSHavok/bhkCharacterController.h"
@@ -925,7 +928,12 @@ SInt32 TESDataHandler::BuildFileList(char* pdirectory)
             lstrcatA(acSearch, "*.esp");
             break;
         }
+#ifdef VIBLIVION
+        // Plugins a mod folder supplies are listed with the ones in Data; the read resolves through the overlay.
+        HANDLE hFind = port::FindFirstFileModA(acSearch, &kFind);
+#else
         HANDLE hFind = FindFirstFileA(acSearch, &kFind);
+#endif
         if (hFind == INVALID_HANDLE_VALUE)
             continue;
         do
@@ -998,8 +1006,13 @@ SInt32 TESDataHandler::BuildFileList(char* pdirectory)
                     GetFileList()->Append(pNew);
             }
         }
+#ifdef VIBLIVION
+        while (port::FindNextFileModA(hFind, &kFind));
+        port::FindCloseMod(hFind);
+#else
         while (FindNextFileA(hFind, &kFind));
         FindClose(hFind);
+#endif
     }
     BSSimpleList<TESFile*>* pPrevNode = 0;
     BSSimpleList<TESFile*>* pCheck = GetFileList();
@@ -1008,7 +1021,11 @@ SInt32 TESDataHandler::BuildFileList(char* pdirectory)
         TESFile* pfile = pCheck->m_item;
         lstrcpyA(acSearch, pfile->m_Path);
         lstrcatA(acSearch, pfile->GetFilename());
+#ifdef VIBLIVION
+        HANDLE hFind = port::FindFirstFileModA(acSearch, &kFind);
+#else
         HANDLE hFind = FindFirstFileA(acSearch, &kFind);
+#endif
         if (hFind == INVALID_HANDLE_VALUE)
         {
             if (!pCheck->GetNext() && pPrevNode)
@@ -1024,7 +1041,11 @@ SInt32 TESDataHandler::BuildFileList(char* pdirectory)
         {
             pPrevNode = pCheck;
             pCheck = pCheck->m_pkNext;
+#ifdef VIBLIVION
+            port::FindCloseMod(hFind);
+#else
             FindClose(hFind);
+#endif
         }
     }
     for (BSSimpleList<TESFile*>* pNode = GetFileList(); pNode && !pNode->IsEmpty();)
