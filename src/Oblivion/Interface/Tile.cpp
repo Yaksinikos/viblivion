@@ -2513,16 +2513,22 @@ Tile::BuildStorage* Tile::ParseFile(const char* apName, char* apData, UInt32 apS
     {
         pxmlstorage = Menu::GetXML(apName, false);
 #ifdef VIBLIVION
-        // GetXML returns nothing for a file it cannot open, which retail then dereferences. That
-        // happens whenever no game data is reachable: name the cause instead of faulting.
+        // GetXML returns nothing for a file it cannot open, which retail then dereferences. Name the file and
+        // likely causes (missing Data/mod asset, wrong working dir) instead of claiming Data is always missing.
         if (!pxmlstorage)
         {
             gb_Parse_Error = true;
             char acBuffer[0x400];
-            _snprintf(acBuffer, sizeof(acBuffer), "Failed to read the menu file:\n%s\n\n"
-                "The game data could not be found. Is there a Data folder next to the executable?", apName);
+            // snprintf, not _snprintf: the latter leaves the buffer unterminated when the text is truncated.
+            snprintf(acBuffer, sizeof(acBuffer),
+                     "Failed to read menu file:\n%s\n\n"
+                     "The file is missing or unreadable. Check that Data/ (and any mod) contains this menu file "
+                     "and that the game is running from the correct folder.",
+                     apName ? apName : "<unknown>");
+            acBuffer[sizeof(acBuffer) - 1] = 0;
+            // A fatal startup failure has to report failure; exit code 0 reads as a clean shutdown.
             MessageBoxA(0, acBuffer, "Oblivion", MB_OK | MB_ICONERROR);
-            ExitProcess(0);
+            ExitProcess(1);
         }
 #endif
         data = pxmlstorage->pXMLData;
