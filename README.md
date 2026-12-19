@@ -64,10 +64,21 @@ Mod=/home/me/mods/unfinished quest
 
 Names without a slash are subfolders of that Mods folder; paths with a slash are relative to it unless they are
 absolute (a drive or UNC path on Windows, / on POSIX, sdmc:/ on Switch, or ~/ for the home folder). A mod that is not
-listed loads nothing, so uninstalling is deleting its folder and toggling is putting a ';' in front of its line. An
-empty Modlist.ini loads no mod even when Oblivion.ini names some. A listed mod folder wins over the game's own loose
-files and over the .bsa archives, and it stays read-only: saves and INI files still go where they went before.
+listed loads nothing, so uninstalling is deleting its folder and toggling is putting a ';' or a '#' in front of its
+line. An empty Modlist.ini loads no mod even when Oblivion.ini names some. A listed mod folder wins over the game's own
+loose files and over the .bsa archives, and it stays read-only: saves and INI files still go where they went before.
 Reordering or adding a mod folder takes effect on the next start.
+
+A mod folder also answers a search that asks for several files at once, the way the engine looks up a wildcard texture,
+a sound folder or a plugin. Its files join the listing and a name it supplies hides the same name below Data, so a mod
+adding to a random sound or a loose mesh folder works without touching the game's files.
+
+| | Windows | Linux | macOS | Switch |
+| --- | --- | --- | --- | --- |
+| Mod folders over Data, for reads and listings | yes | yes | yes | yes |
+| Modlist.ini, Loadorder.ini, Archives.ini | yes | yes | yes | yes |
+| Absolute path in a mod line | C:\... or \\server\share | /... | /... | /... or sdmc:/... |
+| Writes ever going into a mod folder | no | no | no | no |
 
 Two further files sit next to Oblivion.ini, read once at startup and never written.
 
