@@ -8,6 +8,7 @@
 #include "TESShared/BSString.h"
 #include "TESShared/FileIO/BSFile.h"
 #ifdef VIBLIVION
+#include "Port/FindOverlay.h"
 #include "Port/Platform.h"
 #endif
 
@@ -801,10 +802,18 @@ _SYSTEMTIME BSFile::GetLastSaveTime()
     return AdjustedFileTime;
 #else
     _WIN32_FIND_DATAA Data;
+#ifdef VIBLIVION
+    HANDLE hFile = port::FindFirstFileModA(pFileName, &Data);
+#else
     HANDLE hFile = FindFirstFileA(pFileName, &Data);
+#endif
     if (hFile != INVALID_HANDLE_VALUE)
         BaseFileTime = Data.ftLastWriteTime;
+#ifdef VIBLIVION
+    port::FindCloseMod(hFile);
+#else
     FindClose(hFile);
+#endif
     _SYSTEMTIME SystemTime;
     FileTimeToSystemTime(&BaseFileTime, &SystemTime);
     SystemTimeToTzSpecificLocalTime(0, &SystemTime, &AdjustedFileTime);

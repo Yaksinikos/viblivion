@@ -1,6 +1,7 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/FileIO/Archive.cpp).
 // Both diagnostic pushes reference the same pooled string.
 #ifdef VIBLIVION
+#include "Port/FindOverlay.h"
 #include "Port/Platform.h"
 #endif
 #include "BSShared/BSArchive.h"
@@ -807,7 +808,7 @@ bool ArchiveManager::OpenMasterArchives()
             if (snprintf(pPlugArchivePath, sizeof(pPlugArchivePath), "Data\\%s", pPlugName) >= (int)sizeof(pPlugArchivePath))
                 continue;
             struct _finddata64i32_t findData;
-            intptr_t hFile = _findfirst64i32(pPlugArchivePath, &findData);
+            intptr_t hFile = port::FindFirstFileModI64(pPlugArchivePath, &findData);
             if (hFile == -1)
                 continue;
             do
@@ -820,8 +821,8 @@ bool ArchiveManager::OpenMasterArchives()
                     strcat(pstring, ", ");
                 strcat(pstring, findData.name);
             }
-            while (_findnext64i32(hFile, &findData) == 0);
-            _findclose(hFile);
+            while (port::FindNextFileModI64(hFile, &findData) == 0);
+            port::FindCloseModI64(hFile);
 #else
             char* pext = strstr(pPlugName, ".esp");
             if (!pext)
@@ -904,7 +905,7 @@ bool ArchiveManager::OpenMasterArchives()
                 if (snprintf(acFound, sizeof(acFound), "Data\\%s", acPlugin) >= (int)sizeof(acFound))
                     continue;
                 struct _finddata64i32_t kData;
-                intptr_t hFound = _findfirst64i32(acFound, &kData);
+                intptr_t hFound = port::FindFirstFileModI64(acFound, &kData);
                 if (hFound == -1)
                     continue;
                 do
@@ -916,8 +917,8 @@ bool ArchiveManager::OpenMasterArchives()
                     if (uiCur > 0) strcat(pstring, ", ");
                     strcat(pstring, kData.name);
                 }
-                while (_findnext64i32(hFound, &kData) == 0);
-                _findclose(hFound);
+                while (port::FindNextFileModI64(hFound, &kData) == 0);
+                port::FindCloseModI64(hFound);
             }
         }
     }
@@ -2247,7 +2248,11 @@ UInt32 Archive::FindNewerAndInvalidate()
             "doesn't have directory or file strings.  This is going to be "
             "really really slow.");
         WIN32_FIND_DATAA findData;
+#ifdef VIBLIVION
+        HANDLE handle = port::FindFirstFileModA(pFileName, &findData);
+#else
         HANDLE handle = FindFirstFileA(pFileName, &findData);
+#endif
         if (handle == INVALID_HANDLE_VALUE)
         {
             Warning("Could not find Archive %s to get file time.",
@@ -2255,7 +2260,11 @@ UInt32 Archive::FindNewerAndInvalidate()
         }
         else
         {
+#ifdef VIBLIVION
+            port::FindCloseMod(handle);
+#else
             FindClose(handle);
+#endif
         }
         InvalidateOlderFilesByPath(sLocalMasterPath.uValue.str, "",
             &findData.ftLastWriteTime);
@@ -2275,7 +2284,11 @@ UInt32 Archive::InvalidateOlderFilesByPath(const char* apBasePath,
     strcat(ppath, "*.*");
 
     WIN32_FIND_DATAA findData;
+#ifdef VIBLIVION
+    HANDLE handle = port::FindFirstFileModA(ppath, &findData);
+#else
     HANDLE handle = FindFirstFileA(ppath, &findData);
+#endif
     if (handle == INVALID_HANDLE_VALUE)
         return 0;
 
@@ -2309,8 +2322,13 @@ UInt32 Archive::InvalidateOlderFilesByPath(const char* apBasePath,
                 ++bcontinue;
         }
     }
+#ifdef VIBLIVION
+    while (port::FindNextFileModA(handle, &findData));
+    port::FindCloseMod(handle);
+#else
     while (FindNextFileA(handle, &findData));
     FindClose(handle);
+#endif
     return bcontinue;
 }
 

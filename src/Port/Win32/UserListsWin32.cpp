@@ -7,12 +7,15 @@
 #include <windows.h>
 #include <io.h>
 #include <sys/stat.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -351,6 +354,92 @@ namespace
         g_kLayerHits[kKey] = kHit;
         return kHit.empty() ? kPath : kHit;
     }
+
+    // A find handle is a snapshot of the merged listing: the first entry is handed out by FindFirst, the rest by
+    // FindNext. Snapshotting avoids keeping a live Win32 search handle open per listing.
+    struct ModFind
+    {
+        std::vector<WIN32_FIND_DATAA> kEntries;
+        size_t uiNext;
+    };
+
+    static time_t FindFileTime(const FILETIME& akTime)
+    {
+        ULARGE_INTEGER kValue;
+        kValue.LowPart = akTime.dwLowDateTime;
+        kValue.HighPart = akTime.dwHighDateTime;
+        return (time_t)(kValue.QuadPart / 10000000ULL - 11644473600ULL);
+    }
+
+    static void ToFindData(const WIN32_FIND_DATAA& akSrc, struct _finddata64i32_t* apDst)
+    {
+        apDst->attrib = akSrc.dwFileAttributes & 0x3F;
+        apDst->time_create = FindFileTime(akSrc.ftCreationTime);
+        apDst->time_access = FindFileTime(akSrc.ftLastAccessTime);
+        apDst->time_write = FindFileTime(akSrc.ftLastWriteTime);
+        apDst->size = akSrc.nFileSizeLow;
+        snprintf(apDst->name, sizeof(apDst->name), "%s", akSrc.cFileName);
+    }
+
+    // Adds a folder's matches to the listing, keeping the first name seen. Callers list higher priority folders
+    // first, so a name supplied by a later mod hides the same name in an earlier mod or in Data.
+    static bool ListFindMatches(const std::string& akDir, const std::string& akPattern,
+                                std::vector<WIN32_FIND_DATAA>& arOut, std::unordered_set<std::string>& arSeen)
+    {
+        WIN32_FIND_DATAA kData;
+        HANDLE h = FindFirstFileA(JoinPath(akDir, akPattern).c_str(), &kData);
+        if (h == INVALID_HANDLE_VALUE)
+            return false;
+        do
+        {
+            if (!strcmp(kData.cFileName, ".") || !strcmp(kData.cFileName, ".."))
+                continue;
+            if (!arSeen.insert(Lower(kData.cFileName)).second)
+                continue;
+            arOut.push_back(kData);
+        } while (FindNextFileA(h, &kData));
+        FindClose(h);
+        return true;
+    }
+
+    // The part of a search folder below Data; empty when the folder is Data itself.
+    static bool FindRemainder(const std::string& akDir, std::string& akRemainder)
+    {
+        std::string kRoot = Lower(g_kDataRoot);
+        if (kRoot.empty())
+            return false;
+        std::string kPath = Lower(akDir);
+        if (kPath == kRoot)
+        {
+            akRemainder.clear();
+            return true;
+        }
+        std::string kPrefix = kRoot + "\\";
+        if (kPath.compare(0, kPrefix.size(), kPrefix) != 0)
+            return false;
+        akRemainder = akDir.substr(kPrefix.size());
+        return true;
+    }
+
+    static void BuildFindList(const char* apSpec, std::vector<WIN32_FIND_DATAA>& arOut)
+    {
+        std::string kSpec = Backslashes(apSpec ? apSpec : "");
+        size_t uiSlash = kSpec.find_last_of("\\/");
+        std::string kDir = uiSlash == std::string::npos ? std::string(".\\") : kSpec.substr(0, uiSlash);
+        std::string kPattern = uiSlash == std::string::npos ? kSpec : kSpec.substr(uiSlash + 1);
+        if (kPattern == "*.*")
+            kPattern = "*";
+        std::string kFull = FullPath(kDir);
+        std::string kRemainder;
+        std::unordered_set<std::string> kSeen;
+        if (FindRemainder(kFull, kRemainder))
+        {
+            // Walk the mods backwards: the last listed mod keeps its name when several supply one.
+            for (size_t i = g_kModLayers.size(); i-- > 0;)
+                ListFindMatches(JoinPath(g_kModLayers[i], kRemainder), kPattern, arOut, kSeen);
+        }
+        ListFindMatches(kFull, kPattern, arOut, kSeen);
+    }
 }  // namespace
 
 namespace port
@@ -401,6 +490,79 @@ namespace port
     {
         return apPath && apStat ? _stat(ResolveReadPathTemp(apPath), apStat) : -1;
     }
+
+    HANDLE FindFirstFileModA(const char* apFileName, LPWIN32_FIND_DATAA apData)
+    {
+        if (!apFileName || !apData)
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return INVALID_HANDLE_VALUE;
+        }
+        std::vector<WIN32_FIND_DATAA> kEntries;
+        BuildFindList(apFileName, kEntries);
+        if (kEntries.empty())
+        {
+            SetLastError(ERROR_FILE_NOT_FOUND);
+            return INVALID_HANDLE_VALUE;
+        }
+        ModFind* p = new ModFind;
+        p->kEntries = kEntries;
+        p->uiNext = 1;
+        *apData = p->kEntries[0];
+        return reinterpret_cast<HANDLE>(p);
+    }
+
+    BOOL FindNextFileModA(HANDLE aHandle, LPWIN32_FIND_DATAA apData)
+    {
+        if (!aHandle || aHandle == INVALID_HANDLE_VALUE || !apData)
+        {
+            SetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
+        ModFind* p = reinterpret_cast<ModFind*>(aHandle);
+        if (p->uiNext >= p->kEntries.size())
+        {
+            SetLastError(ERROR_NO_MORE_FILES);
+            return FALSE;
+        }
+        *apData = p->kEntries[p->uiNext++];
+        return TRUE;
+    }
+
+    BOOL FindCloseMod(HANDLE aHandle)
+    {
+        if (!aHandle || aHandle == INVALID_HANDLE_VALUE)
+            return FALSE;
+        delete reinterpret_cast<ModFind*>(aHandle);
+        return TRUE;
+    }
+
+    intptr_t FindFirstFileModI64(const char* apFilespec, struct _finddata64i32_t* apInfo)
+    {
+        WIN32_FIND_DATAA kData;
+        HANDLE h = FindFirstFileModA(apFilespec, &kData);
+        if (h == INVALID_HANDLE_VALUE)
+        {
+            errno = ENOENT;
+            return -1;
+        }
+        ToFindData(kData, apInfo);
+        return (intptr_t)h;
+    }
+
+    int FindNextFileModI64(intptr_t aHandle, struct _finddata64i32_t* apInfo)
+    {
+        WIN32_FIND_DATAA kData;
+        if (!FindNextFileModA((HANDLE)aHandle, &kData))
+        {
+            errno = ENOENT;
+            return -1;
+        }
+        ToFindData(kData, apInfo);
+        return 0;
+    }
+
+    int FindCloseModI64(intptr_t aHandle) { return FindCloseMod((HANDLE)aHandle) ? 0 : -1; }
 
     bool UserFilePath(const char* apName, char* acPath, UInt32 auiSize)
     {

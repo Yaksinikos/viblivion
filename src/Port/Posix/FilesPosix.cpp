@@ -364,6 +364,28 @@ namespace port
 
     int StatReadFile(const char* apPath, struct _stat* apStat) { return _stat(apPath, apStat); }
 
+    // The Win32 find shims in this file already merge mod folders, so the overlay-aware calls are the same calls.
+    HANDLE FindFirstFileModA(const char* apFileName, LPWIN32_FIND_DATAA apData)
+    {
+        return FindFirstFileA(apFileName, apData);
+    }
+
+    BOOL FindNextFileModA(HANDLE aHandle, LPWIN32_FIND_DATAA apData) { return FindNextFileA(aHandle, apData); }
+
+    BOOL FindCloseMod(HANDLE aHandle) { return FindClose(aHandle); }
+
+    intptr_t FindFirstFileModI64(const char* apFilespec, struct _finddata64i32_t* apInfo)
+    {
+        return _findfirst64i32(apFilespec, apInfo);
+    }
+
+    int FindNextFileModI64(intptr_t aHandle, struct _finddata64i32_t* apInfo)
+    {
+        return _findnext64i32(aHandle, apInfo);
+    }
+
+    int FindCloseModI64(intptr_t aHandle) { return _findclose(aHandle); }
+
     int MakeDirectory(const char* apPath)
     {
         const char* p = ResolvePathTemp(apPath);
