@@ -171,6 +171,15 @@ public:
 #else
     SInt32 CompileFiles(bool abDownloadedContentOnly, bool abUpdatePluginOnly);
 #endif
+#ifdef VIBLIVION
+    // Keeps the plugin names of a Loadorder.ini, one double null terminated list, so the order outlives the file
+    // list: rebuilding that list sorts the files by time stamp again, and every compile re-applies this order.
+    // Name src: inferred.
+    void SetLoadOrder(const char* apNames, UInt32 aiSize);
+    // Moves the named files to the front of the file list, in the order they were named, masters ahead of plugins.
+    // Name src: inferred.
+    void ApplyLoadOrder();
+#endif // VIBLIVION
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     SInt32 CountCheckedFiles(COUNT_TYPE type);
@@ -459,6 +468,11 @@ public:
     // Name src: FNV PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     UInt32 GetNextFormID() { return iNextID; }
+#ifdef VIBLIVION
+private:
+    // Loadorder.ini plugin names, see SetLoadOrder. 0 while no such file was read. Name src: inferred.
+    char* pLoadOrder;
+#endif // VIBLIVION
 };
 
 // GLOBAL PC1.2.1 0x00B33A98 XB1.2.1 0x82AF1250 PC1.2 0x00B33A98 PC1.1 0x00AED734 PC1.0 0x00AD76B4 XB1.0 ?. Name src: OR PDB
