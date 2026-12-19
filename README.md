@@ -101,8 +101,14 @@ Order of Spellcraft - Legacy of Blue Sea.esp
 ```
 
 A master stays ahead of the plugins that use it whatever the page says, and a listed name with no file behind it is
-reported and skipped. If a listed file needs a master that is missing or not listed, that file is disabled with a
-warning; an unlisted master is never switched on automatically. Dependency cycles are reported and disabled too.
+reported and skipped. Oblivion.esm is loaded first of the listed files: the player and the form it is built from are
+read back from the IDs of that file, so a page starting with another master still loads Oblivion.esm before it, and
+leaving it out is reported. If a listed file needs a master that is missing or not listed, that file is disabled with a
+warning; an unlisted master is never switched on automatically. A dependency cycle names every file in it, and those
+files stay in the plugin list, unchecked.
+
+These load order lines are warnings, and a warning is dropped unless Oblivion.ini asks for it: [General]
+bLogWarnings=1 writes each distinct one to Warnings.txt.
 
 An Archives.ini replaces the [Archive] sArchiveList setting, one archive per line, where the last line is the one whose
 files win. The one exception is the master type slot of an archive type: that belongs to the first line declaring the
