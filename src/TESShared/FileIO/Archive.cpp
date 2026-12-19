@@ -1015,7 +1015,36 @@ bool ArchiveManager::OpenMasterArchives()
 #endif
         }
         else
+        {
             ballMasterArchivesFound = false;
+#ifdef VIBLIVION
+            // Retail drops the archive without a word, which hides a stale Archives.ini line. Say which name failed, and
+            // whether nothing can read it, the mods tree holds it behind a mod that is switched off, or it is there and
+            // does not open as an archive.
+            if (bUseArchives.uValue.b && FileFinder::pFinder)
+            {
+                char acPath[0x104];
+                if (!FileFinder::pFinder->Exist(pnewFileName, acPath, FileFinder::SKIP_ARCHIVE, (UInt32)-1))
+                {
+                    // A mod folder stands in for Data, so a name is read from Data or from a folder the mod list
+                    // switches on, never from the mods root. Where the tree does hold it, say so: the list is wrong.
+                    PortLog("archives: \"%s\" is not in Data or an enabled mod folder\n", pnewFileName);
+                    char acFolder[0x104];
+                    if (port::FindModFileOutsideLayers(pnewFileName, acFolder, sizeof(acFolder)))
+                    {
+                        if (*acFolder)
+                            PortLog("archives: \"%s\" is in the mod \"%s\", which the mod list does not switch on\n",
+                                pnewFileName, acFolder);
+                        else
+                            PortLog("archives: \"%s\" lies loose in the mods root, where no mod folder stands\n",
+                                pnewFileName);
+                    }
+                }
+                else
+                    PortLog("archives: \"%s\" is on disk but did not open\n", pnewFileName);
+            }
+#endif
+        }
 #ifdef VIBLIVION
         ++uiToken;
 #endif

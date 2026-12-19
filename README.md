@@ -115,6 +115,9 @@ Oblivion - Meshes.bsa
 my first mod - Textures.bsa
 ```
 
+A name is read from Data or from the root of a mod folder that the mod list switches on, never from the mods root
+itself. A line that reaches neither, or a file that does not open as an archive, is reported at start-up and dropped.
+
 The archives named after the loaded plugins are still found on their own and are searched after these ones. They take a
 type slot only if no listed archive wants it.
 
