@@ -191,7 +191,7 @@ namespace port
         if (m.pFile)
             fclose(m.pFile);
         m.bOpen = m.bFinished = false;
-        m.pFile = fopen(apPath, "rb");
+        m.pFile = OpenReadFile(apPath, "rb");   // a mod folder may supply the track
         bool bOk = false;
         if (m.pFile)
         {

@@ -9,6 +9,7 @@
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiFile.h"
 #include <malloc.h>
 #ifdef VIBLIVION
+#include "Port/FindOverlay.h"
 #include <mutex>
 #include <vector>
 #endif
@@ -520,10 +521,19 @@ bool TESFile::MastersChanged()
         WIN32_FIND_DATAA fdata;
         sprintf(message, "%s", pMNList->GetItem());
         _ULARGE_INTEGER* plargeint = pMDList->GetItem();
+#ifdef VIBLIVION
+        // A master supplied by a mod folder has to be measured from that folder.
+        HANDLE htmp = port::FindFirstFileModA(message, &fdata);
+#else
         HANDLE htmp = FindFirstFileA(message, &fdata);
+#endif
         if (htmp != INVALID_HANDLE_VALUE)
         {
+#ifdef VIBLIVION
+            port::FindCloseMod(htmp);
+#else
             FindClose(htmp);
+#endif
             if (fdata.nFileSizeLow != plargeint->LowPart || fdata.nFileSizeHigh != plargeint->HighPart)
                 filechanged = true;
         }
@@ -1115,7 +1125,11 @@ bool TESFile::OpenTES(const char* ppath, const char* pfilename, NiFile::OpenMode
     if (!m_pFile)
     {
         WIN32_FIND_DATAA findData;
+#ifdef VIBLIVION
+        HANDLE find = port::FindFirstFileModA(szFilename, &findData);
+#else
         HANDLE find = FindFirstFileA(szFilename, &findData);
+#endif
         if (find == INVALID_HANDLE_VALUE)
         {
             lstrcpyA(szFilename, this->m_Path);
@@ -1133,17 +1147,29 @@ bool TESFile::OpenTES(const char* ppath, const char* pfilename, NiFile::OpenMode
                 lstrcatA(szFilename, ".tes");
             }
             WIN32_FIND_DATAA oldData;
+#ifdef VIBLIVION
+            find = port::FindFirstFileModA(szFilename, &oldData);
+#else
             find = FindFirstFileA(szFilename, &oldData);
+#endif
             if (find == INVALID_HANDLE_VALUE)
             {
                 m_lastError = TES_ERROR_NO_FILE;
                 return false;
             }
             m_lastError = TES_ERROR_FILE_IN_USE;
+#ifdef VIBLIVION
+            port::FindCloseMod(find);
+#else
             FindClose(find);
+#endif
             return false;
         }
+#ifdef VIBLIVION
+        port::FindCloseMod(find);
+#else
         FindClose(find);
+#endif
         if (memcmp(&m_FileInfo, &findData, sizeof(findData)))
         {
             m_Flags |= 2;
