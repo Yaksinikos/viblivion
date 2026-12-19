@@ -840,9 +840,10 @@ bool ArchiveManager::OpenMasterArchives()
                 pext = pPlugName + uiLen - 4;
             if (!pext)
                 continue;
-            strcpy(pext, "*.bsa");
-
-            if (snprintf(pPlugArchivePath, sizeof(pPlugArchivePath), "Data\\%s", pPlugName) >= (int)sizeof(pPlugArchivePath))
+            // Retail overwrote the extension with the wildcard in place, which writes one byte past a name that
+            // fills the buffer. The pattern is built from the name without its extension instead, so the name the
+            // plugin is listed under is never grown.
+            if (snprintf(pPlugArchivePath, sizeof(pPlugArchivePath), "Data\\%.*s*.bsa", (int)(uiLen - 4), pPlugName) >= (int)sizeof(pPlugArchivePath))
                 continue;
             struct _finddata64i32_t findData;
             intptr_t hFile = port::FindFirstFileModI64(pPlugArchivePath, &findData);
@@ -946,10 +947,10 @@ bool ArchiveManager::OpenMasterArchives()
                     pext = acPlugin + uiNameLen - 4;
                 if (!pext)
                     continue;
-                strcpy(pext, "*.bsa");
-
+                // The wildcard is added to the name without its extension rather than over the extension, so the
+                // listed name is never one character longer than the space that was checked for it.
                 char acFound[260];
-                if (snprintf(acFound, sizeof(acFound), "Data\\%s", acPlugin) >= (int)sizeof(acFound))
+                if (snprintf(acFound, sizeof(acFound), "Data\\%.*s*.bsa", (int)(uiNameLen - 4), acPlugin) >= (int)sizeof(acFound))
                     continue;
                 struct _finddata64i32_t kData;
                 intptr_t hFound = port::FindFirstFileModI64(acFound, &kData);
