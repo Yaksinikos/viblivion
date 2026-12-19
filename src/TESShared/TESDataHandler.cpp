@@ -1153,10 +1153,24 @@ void TESDataHandler::ApplyLoadOrder()
         }
     };
 
+    // Reports one line per key and remembers the keys between calls: ApplyLoadOrder runs again on every compile,
+    // so a warning that repeats each time buries the one the user has to act on.
+    struct WarnOnce
+    {
+        static bool Test(std::vector<std::string>& akWarned, const std::string& akKey)
+        {
+            for (std::vector<std::string>::const_iterator it = akWarned.begin(); it != akWarned.end(); ++it)
+                if (*it == akKey)
+                    return false;
+            akWarned.push_back(akKey);
+            return true;
+        }
+    };
+
     std::vector<std::vector<UInt32> > akDeps(uiCount);
     std::vector<bool> abDisabled(uiCount, false);
-    std::vector<std::string> akWarned;
-    // Store one warning per name pair; ApplyLoadOrder runs again on every compile.
+    // The keys outlive the call, which is why this one record is static.
+    static std::vector<std::string> akWarned;
     for (UInt32 i = 0; i < uiCount; i++)
     {
         TESFile* pFile = akOrder[i];
@@ -1179,16 +1193,8 @@ void TESDataHandler::ApplyLoadOrder()
             std::string kKey = std::string(pFile->GetFilename() ? pFile->GetFilename() : "<unknown>");
             kKey += "|";
             kKey += pName;
-            bool bNew = true;
-            for (std::vector<std::string>::const_iterator it = akWarned.begin(); it != akWarned.end(); ++it)
-                if (*it == kKey)
-                {
-                    bNew = false;
-                    break;
-                }
-            if (bNew)
+            if (WarnOnce::Test(akWarned, kKey))
             {
-                akWarned.push_back(kKey);
                 if (pMaster)
                     Warning("loadorder: %s needs master %s, which Loadorder.ini does not enable; disabling %s",
                         pFile->GetFilename(), pName, pFile->GetFilename());
@@ -1217,16 +1223,8 @@ void TESDataHandler::ApplyLoadOrder()
                 std::string kKey = std::string(akOrder[i]->GetFilename() ? akOrder[i]->GetFilename() : "<unknown>");
                 kKey += "|disabled:";
                 kKey += pName ? pName : "<unknown>";
-                bool bNew = true;
-                for (std::vector<std::string>::const_iterator warn = akWarned.begin(); warn != akWarned.end(); ++warn)
-                    if (*warn == kKey)
-                    {
-                        bNew = false;
-                        break;
-                    }
-                if (bNew)
+                if (WarnOnce::Test(akWarned, kKey))
                 {
-                    akWarned.push_back(kKey);
                     Warning("loadorder: %s needs master %s, which was disabled; disabling %s",
                         akOrder[i]->GetFilename(), pName ? pName : "<unknown>", akOrder[i]->GetFilename());
                 }
@@ -1241,7 +1239,25 @@ void TESDataHandler::ApplyLoadOrder()
     // so an ESM that depends on another listed ESM still follows it.
     std::vector<bool> abPlaced(uiCount, false);
     std::vector<TESFile*> akSorted;
-    for (UInt32 uiRemaining = uiCount; uiRemaining > 0;)
+    UInt32 uiRemaining = uiCount;
+    // Oblivion.esm owns form ID slot 0: a mod's form IDs are its compile index shifted by 24, and the player form ID
+    // and the base npc are read back from that slot at startup. Placing the file before the sort keeps slot 0 for it
+    // even when the list puts another master first, which the order alone does not prevent.
+    UInt32 uiBase = ListedIndex::Find(akOrder, "Oblivion.esm");
+    if (uiBase != 0xFFFFFFFF)
+    {
+        if (!abDisabled[uiBase])
+        {
+            akSorted.push_back(akOrder[uiBase]);
+            abPlaced[uiBase] = true;
+            uiRemaining--;
+        }
+        else if (WarnOnce::Test(akWarned, "Oblivion.esm|disabled"))
+            Warning("loadorder: Oblivion.esm is disabled, so another file takes form ID slot 0");
+    }
+    else if (WarnOnce::Test(akWarned, "Oblivion.esm|listed"))
+        Warning("loadorder: Oblivion.esm is not listed, so another file takes form ID slot 0");
+    for (; uiRemaining > 0;)
     {
         UInt32 uiChosen = 0xFFFFFFFF;
         for (UInt32 uiPass = 0; uiPass < 2 && uiChosen == 0xFFFFFFFF; uiPass++)
@@ -1266,17 +1282,20 @@ void TESDataHandler::ApplyLoadOrder()
         }
         if (uiChosen == 0xFFFFFFFF)
         {
-            // A cycle has no valid order; warn once and leave the remaining files unchecked.
+            // A cycle has no valid order. Everything still unplaced is waiting on something unplaced, so each file
+            // is named and disabled rather than only the first one.
             for (UInt32 i = 0; i < uiCount; i++)
-                if (!abPlaced[i] && akOrder[i]->GetFilename())
-                {
-                    Warning("loadorder: dependency cycle at %s; disabling the files in the cycle",
-                        akOrder[i]->GetFilename());
-                    break;
-                }
-            for (UInt32 i = 0; i < uiCount; i++)
-                if (!abPlaced[i])
-                    abDisabled[i] = true;
+            {
+                if (abPlaced[i])
+                    continue;
+                const char* pName = akOrder[i]->GetFilename();
+                std::string kKey = std::string(pName ? pName : "<unknown>");
+                kKey += "|cycle";
+                if (WarnOnce::Test(akWarned, kKey))
+                    Warning("loadorder: %s waits on a file that was not placed; disabling the files in the cycle",
+                        pName ? pName : "<unknown>");
+                abDisabled[i] = true;
+            }
             break;
         }
         akSorted.push_back(akOrder[uiChosen]);
@@ -1290,6 +1309,11 @@ void TESDataHandler::ApplyLoadOrder()
     listFiles.RemoveAll();
     for (std::vector<TESFile*>::const_iterator it = akSorted.begin(); it != akSorted.end(); ++it)
         listFiles.AddTail(*it);
+    // A file the order could not place stays in the list, unchecked: the file table owns it, master names are
+    // resolved against this list, and DeleteFileList only frees files that are still linked in it.
+    for (UInt32 i = 0; i < uiCount; i++)
+        if (!abPlaced[i])
+            listFiles.AddTail(akOrder[i]);
     // Unlisted files stay after them for master name resolution; they are unchecked and never compiled.
     for (std::vector<TESFile*>::const_iterator it = akFiles.begin(); it != akFiles.end(); ++it)
     {
