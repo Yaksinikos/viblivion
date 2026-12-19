@@ -32,6 +32,9 @@
 #include "TESShared/TESTopicInfo.h"
 #include <time.h>
 #include "TESShared/DiskLayout.h"
+#ifdef VIBLIVION
+#include "Port/PortLog.h"
+#endif
 
 // INIT PC1.2.1 0x009E4000 XB1.2.1 0x829E5BF0 PC1.2 0x009E3D20 PC1.1 0x009B16C0 PC1.0 0x009A46A0 XB1.0 ?.
 // DEST PC1.2.1 0x00A1C3E0 XB1.2.1 0x82A199A0 PC1.2 0x00A1C100 PC1.1 0x009F2390 PC1.0 0x009E0D10 XB1.0 ?.
@@ -93,12 +96,162 @@ TESResponse::TESResponse()
 // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
 static inline bool TESTopic_IsFlagBit3(TESForm* apForm) { return ((apForm->GetFormFlags() >> 3) & 1) ? true : false; }
 
+#ifdef VIBLIVION
+// Whether the voice path lookup writes the names it tries to the log; opt in with the environment variable.
+static bool VoiceDebugEnabled()
+{
+    static SInt32 siEnabled = -1;
+    if (siEnabled < 0)
+    {
+        const char* pValue = getenv("VIBLIVION_VOICE_DEBUG");
+        siEnabled = (pValue && *pValue && strcmp(pValue, "0") != 0) ? 1 : 0;
+    }
+    return siEnabled != 0;
+}
+
+// Compares folder names as the file system does on Windows: ASCII letters ignore case, other bytes are exact.
+static bool SameVoiceName(const char* apLeft, const char* apRight)
+{
+    while (*apLeft && *apRight)
+    {
+        char cLeft = *apLeft++;
+        char cRight = *apRight++;
+        if (cLeft >= 'A' && cLeft <= 'Z')
+            cLeft = (char)(cLeft - 'A' + 'a');
+        if (cRight >= 'A' && cRight <= 'Z')
+            cRight = (char)(cRight - 'A' + 'a');
+        if (cLeft != cRight)
+            return false;
+    }
+    return *apLeft == *apRight;
+}
+
+// Appends a race folder name to the candidate list, skipping empty, duplicate and unusable names.
+static void AddVoiceCandidate(char (*apCandidates)[128], UInt32& auiCount, const char* apName)
+{
+    if (!apName || !*apName || auiCount >= 12)
+        return;
+    // A name with a path separator would leave the race folder and must never be tried.
+    if (strchr(apName, '\\') || strchr(apName, '/'))
+        return;
+    const char* pStart = apName;
+    while (*pStart == ' ' || *pStart == '\t')
+        pStart++;
+    const char* pEnd = pStart + strlen(pStart);
+    while (pEnd > pStart && (pEnd[-1] == ' ' || pEnd[-1] == '\t'))
+        pEnd--;
+    UInt32 uiLength = (UInt32)(pEnd - pStart);
+    if (uiLength == 0 || uiLength >= 128)
+        return;
+    char pName[128];
+    memcpy(pName, pStart, uiLength);
+    pName[uiLength] = 0;
+    for (UInt32 i = 0; i < auiCount; i++)
+    {
+        if (SameVoiceName(apCandidates[i], pName))
+            return;
+    }
+    memcpy(apCandidates[auiCount], pName, uiLength + 1);
+    auiCount++;
+}
+
+// Turns an editor ID such as "DarkSeducer" into the spaced folder name "Dark Seducer".
+static bool NormalizeEditorID(const char* apEditorID, char* apBuffer, UInt32 auiBufferSize)
+{
+    if (!apEditorID || !*apEditorID || !apBuffer || auiBufferSize < 2)
+        return false;
+    UInt32 uiOut = 0;
+    bool bSpace = false;
+    for (const char* p = apEditorID; *p; p++)
+    {
+        if (*p == '_' || *p == '-')
+        {
+            bSpace = uiOut > 0;
+            continue;
+        }
+        if (*p >= 'A' && *p <= 'Z' && uiOut > 0 && !bSpace)
+        {
+            const char cPrev = p[-1];
+            if ((cPrev >= 'a' && cPrev <= 'z') || (cPrev >= '0' && cPrev <= '9'))
+                bSpace = true;
+        }
+        if (bSpace)
+        {
+            if (uiOut + 2 > auiBufferSize)
+                return false;
+            apBuffer[uiOut++] = ' ';
+            bSpace = false;
+        }
+        if (uiOut + 2 > auiBufferSize)
+            return false;
+        apBuffer[uiOut++] = *p;
+    }
+    apBuffer[uiOut] = 0;
+    return uiOut > 0;
+}
+
+// Adds the names a race's voice folder may use: FULL as localized, then the editor ID raw and spaced.
+static void AddRaceNameCandidates(char (*apCandidates)[128], UInt32& auiCount, TESRace* apRace)
+{
+    if (!apRace)
+        return;
+    const char* pFullName = apRace->GetFullName();
+    AddVoiceCandidate(apCandidates, auiCount, pFullName);
+    if (pFullName && *pFullName)
+    {
+        char pUnspaced[128];
+        UInt32 uiOut = 0;
+        for (const char* p = pFullName; *p && uiOut + 1 < sizeof(pUnspaced); p++)
+        {
+            if (*p == ' ' || *p == '\t')
+                continue;
+            pUnspaced[uiOut++] = *p;
+        }
+        if (uiOut > 0)
+        {
+            pUnspaced[uiOut] = 0;
+            AddVoiceCandidate(apCandidates, auiCount, pUnspaced);
+        }
+    }
+    const char* pEditorID = apRace->GetFormEditorID();
+    AddVoiceCandidate(apCandidates, auiCount, pEditorID);
+    if (pEditorID && *pEditorID)
+    {
+        char pSpaced[128];
+        if (NormalizeEditorID(pEditorID, pSpaced, sizeof(pSpaced)))
+            AddVoiceCandidate(apCandidates, auiCount, pSpaced);
+    }
+}
+#endif
+
 // Name & args & locals src: OR PDB.
 // FUNCTION PC1.2.1 0x0052E1E0 XB1.2.1 0x82281550 PC1.2 0x0052DEF0 PC1.1 0x00522D80 PC1.0 0x005231E0 XB1.0 ?.
 bool TESResponse::TestAudioFullPath(BSStringT<char>& aFullPath, const char* apDirPath, const char* apMPFileName,
                                     const char* apRaceName, const char* apSexName, const char* apFileName,
                                     const char* apFileExt)
 {
+#ifdef VIBLIVION
+    // The names come from mod data, so the path is built with a bound and a name that does not fit is skipped
+    // instead of overflowing the buffer.
+    if (!apDirPath || !apMPFileName || !apRaceName || !apSexName || !apFileName || !apFileExt)
+        return false;
+    char ptempPath[260];
+    int iLength = snprintf(ptempPath, sizeof(ptempPath), "%s\\%s\\%s\\%s%s%s.%s", apDirPath, apMPFileName, apRaceName,
+        *apSexName ? apSexName : "", *apSexName ? "\\" : "", apFileName, apFileExt);
+    if (iLength < 0 || (size_t)iLength >= sizeof(ptempPath))
+    {
+        if (VoiceDebugEnabled())
+            PortLog("voice: path too long for plugin \"%s\", race \"%s\", file \"%s\"\n", apMPFileName, apRaceName,
+                apFileName);
+        return false;
+    }
+    // Always set the built candidate path (retail behavior). Callers use it for subtitle timing/save even when
+    // the voice file is missing; only the return value reports whether the file exists.
+    aFullPath.Set(ptempPath, 0);
+    if (!FileFinder::pFinder || !FileFinder::pFinder->Exist(ptempPath, 0, 0, 0xFFFFFFFF))
+        return false;
+    return true;
+#else
     char ptempPath[260];
     char* pout = ptempPath;
     while (*apDirPath)
@@ -125,6 +278,7 @@ bool TESResponse::TestAudioFullPath(BSStringT<char>& aFullPath, const char* apDi
     bool bfound = FileFinder::pFinder ? FileFinder::pFinder->Exist(ptempPath, 0, 0, 0xFFFFFFFF) : 0;
     aFullPath.Set(ptempPath, 0);
     return bfound ? true : false;
+#endif
 }
 
 // Builds the voice file name "quest_topic_infoID_number" of the response, or "New Response" when it has no number.
@@ -157,6 +311,104 @@ void TESResponse::GetAudioFilename(TESQuest* apOwnerQuest, TESTopic* apOwnerTopi
 // FUNCTION PC1.2.1 0x0052E410 XB1.2.1 0x822816E0 PC1.2 0x0052E120 PC1.1 0x00522F90 PC1.0 0x005233F0 XB1.0 ?.
 bool TESResponse::GetAudioFullPath(TESObjectREFR* apSpeaker, TESQuest* apQuest, TESTopic* apOwnerTopic, TESTopicInfo* apOwnerInfo, BSStringT<char>& aFullPath)
 {
+#ifdef VIBLIVION
+    BSStringT<char> fileName;
+#if OBLIVION_VERSION < OBLIVION_1_2_0214
+    GetAudioFilename(apQuest, apOwnerTopic, apOwnerInfo, fileName);
+#else
+    GetAudioFilename(apQuest, apOwnerTopic, apOwnerInfo, fileName, 0);
+#endif
+    Actor* pActor = dynamic_cast<Actor*>(apSpeaker);
+    if (!pActor)
+        return false;
+    TESFile* plastFile = apOwnerInfo->GetFile(-1);
+    TESFile* pmasterFile = apOwnerInfo->GetFile(0);
+    if (!plastFile && !pmasterFile)
+        return false;
+    if (!plastFile)
+        plastFile = pmasterFile;
+    SEX esex = (SEX)pActor->GetSex();
+    TESRace* pRace = pActor->GetRace();
+    if (!pRace)
+        return false;
+    TESRace* pVoiceRace = pRace->GetVoiceRace(esex);
+    if (!pVoiceRace)
+        pVoiceRace = pRace;
+    const char* psexName;
+    switch (pActor->GetSex())
+    {
+    case SEX_MALE:
+        psexName = "M";
+        break;
+    case SEX_FEMALE:
+        psexName = "F";
+        break;
+    default:
+        psexName = "";
+        break;
+    }
+    const char* pextension = TESResponse::sFileTypeGame.StringMBCS();
+    // The localized FULL works for the German folders; the editor ID names the English folders the Russian voices
+    // ship in. Both races contribute, since the voice race is a different one for several races (VNAM).
+    char pCandidates[12][128];
+    UInt32 uiCandidateCount = 0;
+    AddRaceNameCandidates(pCandidates, uiCandidateCount, pVoiceRace);
+    if (pVoiceRace != pRace)
+        AddRaceNameCandidates(pCandidates, uiCandidateCount, pRace);
+    if (uiCandidateCount == 0)
+        return false;
+    if (VoiceDebugEnabled())
+    {
+        PortLog("voice: race %08X \"%s\" FULL \"%s\", voice race %08X \"%s\" FULL \"%s\", actor %08X\n",
+            pRace->GetFormID(), pRace->GetFormEditorID(), pRace->GetFullName(), pVoiceRace->GetFormID(),
+            pVoiceRace->GetFormEditorID(), pVoiceRace->GetFullName(), pActor->GetFormID());
+    }
+    // The info's last plugin overrides its master, so every name is tried against that file first.
+    TESFile* apPlugins[2];
+    UInt32 uiPluginCount = 0;
+    apPlugins[uiPluginCount++] = plastFile;
+    if (pmasterFile && pmasterFile != plastFile)
+        apPlugins[uiPluginCount++] = pmasterFile;
+    // Keep the first valid built candidate as a non-null fallback (retail left the last tried path). This keeps
+    // subtitle/save code safe and lets SpeakSoundFunction fall back to timing by text length when audio is missing.
+    BSStringT<char> kFallbackPath;
+    for (UInt32 uiPlugin = 0; uiPlugin < uiPluginCount; uiPlugin++)
+    {
+        const char* pmpfileName = apPlugins[uiPlugin]->GetFilename();
+        if (!pmpfileName || !*pmpfileName)
+            continue;
+        for (UInt32 uiCandidate = 0; uiCandidate < uiCandidateCount; uiCandidate++)
+        {
+            bool bFound = TestAudioFullPath(aFullPath, XENON_DATA_ROOT "Data\\Sound\\Voice", pmpfileName,
+                pCandidates[uiCandidate], psexName, fileName.String(), pextension);
+            if (aFullPath.m_data && aFullPath.m_data[0] && (!kFallbackPath.m_data || !kFallbackPath.m_data[0]))
+                kFallbackPath = aFullPath;
+            if (VoiceDebugEnabled())
+                PortLog("voice: %s plugin \"%s\" race \"%s\" file \"%s\"\n", bFound ? "hit" : "miss", pmpfileName,
+                    pCandidates[uiCandidate], fileName.String());
+            if (bFound)
+            {
+                if (VoiceDebugEnabled())
+                    PortLog("voice: %s\n", aFullPath.c_str());
+                return true;
+            }
+        }
+    }
+    if (kFallbackPath.m_data && kFallbackPath.m_data[0])
+    {
+        aFullPath = kFallbackPath;
+        if (VoiceDebugEnabled())
+            PortLog("voice: miss, fallback path \"%s\"\n", aFullPath.c_str());
+    }
+    else
+    {
+        // Last resort: never leave a null path; callers may strlen/strcpy/save it.
+        aFullPath.Set("", 0);
+        if (VoiceDebugEnabled())
+            PortLog("voice: miss, no valid fallback path\n");
+    }
+    return false;
+#else
     BSStringT<char> path;
     BSStringT<char> fileName;
 #if OBLIVION_VERSION < OBLIVION_1_2_0214
@@ -218,6 +470,7 @@ bool TESResponse::GetAudioFullPath(TESObjectREFR* apSpeaker, TESQuest* apQuest, 
             return true;
     }
     return false;
+#endif
 }
 
 // INIT PC1.2.1 0x009E4060 XB1.2.1 0x829E5C30 PC1.2 0x009E3D80 PC1.1 0x009B16E0 PC1.0 0x009A46C0 XB1.0 ?.
