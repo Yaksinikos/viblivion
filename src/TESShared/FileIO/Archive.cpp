@@ -3,6 +3,7 @@
 #ifdef VIBLIVION
 #include "Port/FindOverlay.h"
 #include "Port/Platform.h"
+#include "Port/PortLog.h"     // OpenMasterArchives reports which archive owns a master type slot
 #endif
 #include "BSShared/BSArchive.h"
 #include "Gamebryo2.0/CORELIBS/NiAnimation/NiBoneLODController.h"
@@ -626,6 +627,29 @@ void ArchiveManager::SetStartupFinished()
     ArchiveManager::iArchiveFileBufferSize = 0x20000;
 }
 
+#ifdef VIBLIVION
+// The master type slots in ARCHIVE_TYPE_INDEX order, for the start-up report.
+static const char* sapszMasterTypes[ARCHIVE_TYPE_INDEX_COUNT] = {
+    "meshes", "textures", "menus", "sounds", "voices", "shaders", "trees", "fonts", "misc" };
+
+// Hands an archive every master type slot it declares that nobody holds yet.
+// A slot is the only archive ArchiveManager::GetFileEntryForFile looks at, and that is how the streaming paths find
+// their data, so OpenMasterArchives gives the slots out in Archives.ini order rather than in the order the archives
+// are searched in. Claiming a free slot is final, so a line per slot says who serves it for the rest of the session.
+static void ClaimMasterTypes(Archive* apArchive, const char* apName)
+{
+    for (UInt32 type = 0; type < ARCHIVE_TYPE_INDEX_COUNT; ++type)
+    {
+        if (apArchive->CheckArchiveType((ARCHIVE_TYPE)(1 << type)) &&
+            !ArchiveManager::GetMasterArchive((ARCHIVE_TYPE_INDEX)type, false))
+        {
+            ArchiveManager::SetMasterArchive(apArchive, (ARCHIVE_TYPE_INDEX)type, false);
+            PortLog("archives: %s is the %s archive\n", apName, sapszMasterTypes[type]);
+        }
+    }
+}
+#endif
+
 // Name src: OR PDB.
 // FUNCTION PC1.2.1 0x0042F610 XB1.2.1 0x821415B8 PC1.2 0x0042F370 PC1.1 0x0042DDE0 PC1.0 0x0042DE90 XB1.0 ?.
 bool ArchiveManager::OpenMasterArchives()
@@ -668,11 +692,13 @@ bool ArchiveManager::OpenMasterArchives()
     SendInitFlowMessage("Loading master archives");
 #ifdef VIBLIVION
     // a list past 255 characters keeps retail's room for plugin archives after it
-    // An Archives.ini beside Oblivion.ini replaces [Archive] sArchiveList. Its last line is the one that wins, so the
-    // names go in backwards: the archive lookup takes the first entry of the list it opens. Never written here.
+    // An Archives.ini beside Oblivion.ini replaces [Archive] sArchiveList. Its last line is the one whose files win, so
+    // the names go in backwards: an archive lookup takes the first entry of the list it opens. The master type slots do
+    // not follow the reversal, see ClaimMasterTypes. Never written here.
     char acArchivesFile[0x104];
     char acArchives[0x1000];
     UInt32 uiArchives = 0;
+    UInt32 uiArchivesListed = 0;
     if (port::UserFilePath("Archives.ini", acArchivesFile, sizeof(acArchivesFile)))
         uiArchives = port::ReadUserList("BSA", 0, acArchives, sizeof(acArchives), acArchivesFile);
     char acOrderFile[0x104];
@@ -700,6 +726,7 @@ bool ArchiveManager::OpenMasterArchives()
             if (*pstring)
                 strcat(pstring, ", ");
             strcat(pstring, apNames[i]);
+            ++uiArchivesListed;
         }
     }
     else
@@ -948,6 +975,15 @@ bool ArchiveManager::OpenMasterArchives()
         reinterpret_cast<unsigned char*>(pstring),
         reinterpret_cast<const unsigned char*>(","));
 #endif
+#ifdef VIBLIVION
+    // the archives opened for the Archives.ini part of the list, in the order they were opened, which is that file
+    // read backwards, together with the name each one was listed under
+    Archive* apOpened[0x200];
+    const char* apOpenedNames[0x200];
+    UInt32 uiOpened = 0;
+    UInt32 uiListed = 0;
+    UInt32 uiToken = 0;
+#endif
     while (pfilename)
     {
         char* pnewFileName = reinterpret_cast<char*>(pfilename);
@@ -957,14 +993,32 @@ bool ArchiveManager::OpenMasterArchives()
         Archive* archive = OpenArchive(pnewFileName, 0, false);
         if (archive)
         {
+#ifdef VIBLIVION
+            if (uiOpened < 0x200)
+            {
+                apOpened[uiOpened] = archive;
+                apOpenedNames[uiOpened] = pnewFileName;
+                ++uiOpened;
+                if (uiToken < uiArchivesListed)
+                    ++uiListed;
+            }
+            else
+                // past the room of the record an archive claims its slots here; only an archive named after a loaded
+                // plugin can get that far, because Archives.ini lists at most 0x100 of them
+                ClaimMasterTypes(archive, pnewFileName);
+#else
             for (UInt32 type = 0; type < 9; ++type)
             {
                 if (archive->CheckArchiveType((ARCHIVE_TYPE)(1 << type)) && !GetMasterArchive((ARCHIVE_TYPE_INDEX)type, false))
                     SetMasterArchive(archive, (ARCHIVE_TYPE_INDEX)type, false);
             }
+#endif
         }
         else
             ballMasterArchivesFound = false;
+#ifdef VIBLIVION
+        ++uiToken;
+#endif
 #ifdef XENON
         pfilename = strtok(0, ",");
 #else
@@ -972,6 +1026,18 @@ bool ArchiveManager::OpenMasterArchives()
             reinterpret_cast<const unsigned char*>(","));
 #endif
     }
+
+#ifdef VIBLIVION
+    // The files of an archive are found in the order it was opened, so the last line of Archives.ini still wins a path
+    // two archives hold. The type slots are handed out the other way round, from the top line down: they belong to the
+    // first archive declaring a type, so a mod archive listed below the vanilla ones cannot take MESHES or TEXTURES
+    // away from the archive the streaming paths are built to read. What is left goes to the archives named after the
+    // loaded plugins, which the list carries after them all, in list order.
+    for (UInt32 i = uiListed; i-- > 0;)
+        ClaimMasterTypes(apOpened[i], apOpenedNames[i]);
+    for (UInt32 i = uiListed; i < uiOpened; ++i)
+        ClaimMasterTypes(apOpened[i], apOpenedNames[i]);
+#endif
 
     g_formHeap.FreeIfNotNull(pstring);
     UInt32 elapsed = GetTickCount() - startTime;

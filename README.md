@@ -104,17 +104,19 @@ A master stays ahead of the plugins that use it whatever the page says, and a li
 reported and skipped. If a listed file needs a master that is missing or not listed, that file is disabled with a
 warning; an unlisted master is never switched on automatically. Dependency cycles are reported and disabled too.
 
-An Archives.ini replaces the [Archive] sArchiveList setting, one archive per line, where the last line is the one that
-wins:
+An Archives.ini replaces the [Archive] sArchiveList setting, one archive per line, where the last line is the one whose
+files win. The one exception is the master type slot of an archive type: that belongs to the first line declaring the
+type, so the vanilla archives keep serving the data the streaming paths read a type from:
 
 ```ini
 [BSA]
-; one archive per line, later lines override earlier ones
+; one archive per line, a later line wins a file two archives hold, an earlier line owns the type it declares
 Oblivion - Meshes.bsa
 my first mod - Textures.bsa
 ```
 
-The archives named after the loaded plugins are still found on their own and are searched after these ones.
+The archives named after the loaded plugins are still found on their own and are searched after these ones. They take a
+type slot only if no listed archive wants it.
 
 ## Settings
 
