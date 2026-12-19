@@ -264,8 +264,14 @@ FileFinder::FILE_LOCATION FileFinder::LookForFile(char* apFilePath, UInt32 aiFla
         {
             char acDataPath[260];
             snprintf(acDataPath, sizeof(acDataPath), "Data\\%s", apFilePath);
-            if (port::IsModLayerFile(acDataPath))
+            if (strlen(acDataPath) == strlen(apFilePath) + 5 && port::IsModLayerFile(acDataPath))
+            {
+                // Callers keep the returned name and open it relative to the working directory, so an unprefixed
+                // name resolves to nothing and a master archive is dropped instead of read from the mod folder.
+                // Hand back the Data-relative name that was found, as the search paths below do.
+                strcpy(apFilePath, acDataPath);
                 return HARDDRIVE;
+            }
         }
     }
 #endif
