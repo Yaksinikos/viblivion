@@ -305,8 +305,11 @@ bool Archive::CheckInvalidateFile(BSFileEntry* apFile, const char* apFileName)
             struct _stat stats;
 #if OBLIVION_VERSION < OBLIVION_1_2_0214
             time_t archiveTime = ArchiveFileTime;
-            if (_stat(pfilename, &stats) != -1 &&
-                stats.st_mtime > archiveTime)
+#ifdef VIBLIVION
+            if (port::StatReadFile(pfilename, &stats) != -1 && stats.st_mtime > archiveTime)
+#else
+            if (_stat(pfilename, &stats) != -1 && stats.st_mtime > archiveTime)
+#endif
 #else
             LARGE_INTEGER archiveTime;
             archiveTime.QuadPart = ArchiveFileTime;
@@ -315,7 +318,7 @@ bool Archive::CheckInvalidateFile(BSFileEntry* apFile, const char* apFileName)
             // files not present in Data). IsModLayerFile is cached; avoid stat when no loose/mod candidate exists.
             const bool bLayered = port::IsModLayerFile(pfilename);
             const bool bLoose = LooseFileExists(pfilename);
-            if (bLayered || (bLoose && _stat(pfilename, &stats) != -1 && stats.st_mtime > archiveTime.QuadPart))
+            if (bLayered || (bLoose && port::StatReadFile(pfilename, &stats) != -1 && stats.st_mtime > archiveTime.QuadPart))
 #else
             if (_stat(pfilename, &stats) != -1 &&
                 stats.st_mtime > archiveTime.QuadPart)
@@ -748,7 +751,11 @@ bool ArchiveManager::OpenMasterArchives()
 
             if (snprintf(pPlugArchivePath, sizeof(pPlugArchivePath), "Data\\%s", pPlugName) >= (int)sizeof(pPlugArchivePath))
                 continue;
+#ifdef VIBLIVION
+            if (port::AccessReadFile(pPlugArchivePath, 0) == -1)
+#else
             if (_access(pPlugArchivePath, 0) == -1)
+#endif
                 continue;
             {
                 UInt32 uiCur = (UInt32)strlen(pstring);
@@ -775,7 +782,11 @@ bool ArchiveManager::OpenMasterArchives()
 
             strcpy(pPlugArchivePath, "Data\\");
             strcat(pPlugArchivePath, pPlugName);
+#ifdef VIBLIVION
+            if (port::AccessReadFile(pPlugArchivePath, 0) == -1)
+#else
             if (_access(pPlugArchivePath, 0) == -1)
+#endif
                 continue;
             if (pstring[strlen(pstring) - 2] == '\n')
                 pstring[strlen(pstring) - 2] = 0;
@@ -1858,7 +1869,11 @@ Archive::Archive(char* apArchiveName, UInt32 aiBufferSize, bool abSecondaryArchi
     }
 
     struct _stat stats;
+#ifdef VIBLIVION
+    if (port::StatReadFile(pFileName, &stats) == -1)
+#else
     if (_stat(pFileName, &stats) == -1)
+#endif
         Warning("Could not find Archive %s to get filetime.", this->pFileName);
     ArchiveFileTime = stats.st_mtime;
 
@@ -2189,7 +2204,11 @@ UInt32 Archive::FindNewerAndInvalidate()
             char pdirectoryName[260];
             strcpy(pdirectoryName, "Data\\");
             strcat(pdirectoryName, GetDirectoryString(i));
+#ifdef VIBLIVION
+            if (port::AccessReadFile(pdirectoryName, 0) == -1)
+#else
             if (_access(pdirectoryName, 0) == -1)
+#endif
                 continue;
 
             for (UInt32 k = 0; k < pdirectory.iFiles;

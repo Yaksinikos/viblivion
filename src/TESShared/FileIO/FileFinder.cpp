@@ -144,7 +144,7 @@ int LooseFileExists(const char* apPath)
 static int CachedAccess(const char* apPath)
 {
     if (!strchr(apPath, '\\') || strchr(apPath, ':') || apPath[0] == '\\' || !_strnicmp(apPath, "saves", 5))
-        return _access(apPath, 0);
+        return port::AccessReadFile(apPath, 0);
     std::string k(apPath);
     for (size_t i = 0; i < k.size(); ++i)
         k[i] = k[i] == '/' ? '\\' : (char)tolower((unsigned char)k[i]);
@@ -154,7 +154,7 @@ static int CachedAccess(const char* apPath)
     ReleaseSRWLockShared(&g_kAccessLock);
     if (iResult != 1)
         return iResult;
-    iResult = LooseFileExists(apPath) ? _access(apPath, 0) : -1;
+    iResult = LooseFileExists(apPath) ? port::AccessReadFile(apPath, 0) : -1;
     AcquireSRWLockExclusive(&g_kAccessLock);
     if (g_kAccessCache.size() < 200000)
         g_kAccessCache[k] = iResult;

@@ -7,6 +7,9 @@
 #include <string.h>
 #include "TESShared/BSString.h"
 #include "TESShared/FileIO/BSFile.h"
+#ifdef VIBLIVION
+#include "Port/Platform.h"
+#endif
 
 // FUNCTION PC1.2.1 0x004300F0 XB1.2.1 0x82148308 PC1.2 0x0042FE50 PC1.1 0x0042E6E0 PC1.0 0x0042E7B0 XB1.0 ?.
 
@@ -258,7 +261,12 @@ bool BSFile::Open(bool abWaitForOpen, bool abTextMode)
         cpMode = abTextMode ? "rt" : "rb";
     else
         cpMode = abTextMode ? "r+t" : "r+b";
+#ifdef VIBLIVION
+    // Only read-only opens may come from a mod folder; write and read-write modes keep the plain path.
+    m_pFile = m_eMode == READ_ONLY ? port::OpenReadFile(pFileName, cpMode) : fopen(pFileName, cpMode);
+#else
     m_pFile = fopen(pFileName, cpMode);
+#endif
     if (!m_pFile && m_eMode == WRITE_ONLY)
     {
         m_pFile = fopen(this->pFileName, abTextMode ? "wt" : "wb");
@@ -411,7 +419,14 @@ UInt32 BSFile::GetSize()
 
 // Name src: inferred.
 // FUNCTION PC1.2.1 0x004300D0 XB1.2.1 0x82147CE0 PC1.2 0x0042FE30 PC1.1 0x0042EB70 PC1.0 0x0042EC40 XB1.0 ?.
-bool BSFile::Exists() { return _access(pFileName, 0) != -1; }
+bool BSFile::Exists()
+{
+#ifdef VIBLIVION
+    return port::AccessReadFile(pFileName, 0) != -1;
+#else
+    return _access(pFileName, 0) != -1;
+#endif
+}
 
 // Name src: Gamebryo 1.2.2.6.
 // FUNCTION PC1.2.1 0x00430010 XB1.2.1 0x82147360 PC1.2 0x0042FD70 PC1.1 0x0042EA40 PC1.0 0x0042EB10 XB1.0 ?.

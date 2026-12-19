@@ -358,6 +358,12 @@ namespace port
         return !kRead.empty() && kRead != kResolved;
     }
 
+    FILE* OpenReadFile(const char* apPath, const char* apMode) { return OpenFile(apPath, apMode); }
+
+    int AccessReadFile(const char* apPath, int aiMode) { return AccessFile(apPath, aiMode); }
+
+    int StatReadFile(const char* apPath, struct _stat* apStat) { return _stat(apPath, apStat); }
+
     int MakeDirectory(const char* apPath)
     {
         const char* p = ResolvePathTemp(apPath);

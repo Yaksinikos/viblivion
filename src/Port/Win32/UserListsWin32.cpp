@@ -5,6 +5,8 @@
 #include "Port/PortLog.h"
 
 #include <windows.h>
+#include <io.h>
+#include <sys/stat.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -383,6 +385,21 @@ namespace port
         std::string kPath = ResolveReadString(apPath);
         snprintf(p, sizeof(s_acBuffer[0]), "%s", kPath.c_str());
         return p;
+    }
+
+    FILE* OpenReadFile(const char* apPath, const char* apMode)
+    {
+        return apPath && apMode ? fopen(ResolveReadPathTemp(apPath), apMode) : NULL;
+    }
+
+    int AccessReadFile(const char* apPath, int aiMode)
+    {
+        return apPath ? _access(ResolveReadPathTemp(apPath), aiMode) : -1;
+    }
+
+    int StatReadFile(const char* apPath, struct _stat* apStat)
+    {
+        return apPath && apStat ? _stat(ResolveReadPathTemp(apPath), apStat) : -1;
     }
 
     bool UserFilePath(const char* apName, char* acPath, UInt32 auiSize)
