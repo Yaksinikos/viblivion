@@ -7,6 +7,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <io.h>  // _finddata64i32_t: without it the declarations below would declare that tag inside namespace port
+#include <stdint.h>  // intptr_t, which the CRT form of the find handle is typed as
 #else
 #include "Port/Win32Compat.h"  // HANDLE, WIN32_FIND_DATAA and _finddata64i32_t from the POSIX shims
 #endif

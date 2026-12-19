@@ -8,6 +8,7 @@
 #include <io.h>
 #include <sys/stat.h>
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
