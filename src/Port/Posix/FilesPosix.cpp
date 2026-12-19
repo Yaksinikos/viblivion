@@ -51,6 +51,7 @@ namespace
     std::shared_timed_mutex g_kCacheLock;
     std::unordered_map<std::string, DirCache>* g_pDirs;
     std::string* g_pDataRoot;   // resolved Data folder; set once at startup
+    std::string* g_pDataRootAbs;   // the same folder with the working directory in front; see IndexDataFolder
 
     // Data is read-only while the game runs (writes through this layer update the cache): a folder listed once is
     // never re-listed, so misses cost no stat.
@@ -77,17 +78,25 @@ namespace
         return false;
     }
 
+    // The part of a resolved path below one Data root, or null when it is not below it.
+    static const char* BelowRoot(const std::string& akPath, const std::string& arRoot)
+    {
+        if (akPath.size() <= arRoot.size() + 1 || strncasecmp(akPath.c_str(), arRoot.c_str(), arRoot.size()) ||
+            akPath[arRoot.size()] != '/')
+            return 0;
+        return akPath.c_str() + arRoot.size() + 1;
+    }
+
     // The part of a resolved path below the Data folder, or null when it is not below it. Resolve keeps the name
     // as given once a folder is missing, so the root is compared without case.
     const char* DataRemainder(const std::string& akPath)
     {
         if (!g_pDataRoot)
             return 0;
-        const std::string& r = *g_pDataRoot;
-        if (akPath.size() <= r.size() + 1 || strncasecmp(akPath.c_str(), r.c_str(), r.size()) ||
-            akPath[r.size()] != '/')
-            return 0;
-        return akPath.c_str() + r.size() + 1;
+        const char* pRest = BelowRoot(akPath, *g_pDataRoot);
+        if (!pRest && g_pDataRootAbs)
+            pRest = BelowRoot(akPath, *g_pDataRootAbs);
+        return pRest;
     }
 
     std::string Lower(const char* p, size_t n)
@@ -398,8 +407,21 @@ namespace port
     // file, which took ~20 s over WSL's 9P mount.
     void IndexDataFolder()
     {
-        if (!g_pDataRoot)
-            g_pDataRoot = new std::string(Resolve("Data"));
+        if (g_pDataRoot)
+            return;
+        g_pDataRoot = new std::string(Resolve("Data"));
+        // Data is also named absolutely: the Switch build runs from sdmc:/switch/oblivion and asks for its files
+        // that way, and an absolute -Data works on every platform. Resolve leaves such a name as it is, so the
+        // layers are matched against the same folder with the working directory in front. Without it an absolute
+        // path is never below Data, and the mod folders are skipped for it.
+        char acCwd[4096];
+        if (!g_pDataRoot->empty() && (*g_pDataRoot)[0] != '/' && getcwd(acCwd, sizeof(acCwd)))
+        {
+            std::string kAbs(acCwd);
+            if (kAbs.size() > 1 && kAbs.back() == '/')
+                kAbs.pop_back();
+            g_pDataRootAbs = new std::string(kAbs + "/" + *g_pDataRoot);
+        }
     }
 
     FILE* OpenFile(const char* apPath, const char* apMode)
