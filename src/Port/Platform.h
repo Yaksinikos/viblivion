@@ -16,11 +16,16 @@ namespace port
 #endif
 
 #ifdef _WIN32
-    // Full mod-folder overlay is POSIX-only for now (FilesPosix). Windows still supports list files beside
-    // Oblivion.ini (Loadorder.ini/Archives.ini/Modlist.ini parsing) via Port/Win32/UserListsWin32.cpp.
+    // Mod folders layer over Data for reads; the last listed folder wins. Call after the INI is read.
     void SetModList(const char* apIniPath);
-    inline bool IsModLayerFile(const char*) { return false; }
+    // Whether a file the game asks for is provided by one of those folders.
+    bool IsModLayerFile(const char* apPath);
+    // The path a read should use: a mod folder's file when there is one, else the original path.
+    const char* ResolveReadPathTemp(const char* apPath);
+    // The path of a list file beside the Oblivion.ini SetModList was given; false when there is no such file.
     bool UserFilePath(const char* apName, char* acPath, UInt32 auiSize);
+    // One section of such a file, in line order, as a double null terminated list: the values of its apKey lines,
+    // or, with no key, its lines that are not assignments. Returns the bytes written, zero when nothing is listed.
     UInt32 ReadUserList(const char* apSection, const char* apKey, char* acOut, UInt32 auiSize, const char* apPath);
 #else
     // Reads the [Mods] Mod= lines of an INI file, each naming one mod folder: the last one overrides the

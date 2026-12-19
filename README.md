@@ -50,10 +50,10 @@ overrides all of these. VIBLIVION_VOICE_DEBUG=1 enables voice path debug logging
 
 ## Mods
 
-On Linux and macOS every mod gets a folder of its own holding the game's folders (Meshes, Textures, Sound, plugins as
-well). They go in a Mods folder next to Data; VIBLIVION_MODS points somewhere else instead. The mod list picks the
-ones to load, one per line, in load order. It lives in a Modlist.ini next to Oblivion.ini, or in Oblivion.ini itself
-while no Modlist.ini is there:
+On Linux, macOS, Windows and Switch every mod gets a folder of its own holding the game's folders (Meshes, Textures,
+Sound, plugins as well). They go in a Mods folder next to Data; VIBLIVION_MODS points somewhere else instead. The mod
+list picks the ones to load, one per line, in load order. It lives in a Modlist.ini next to Oblivion.ini, or in
+Oblivion.ini itself while no Modlist.ini is there:
 
 ```ini
 [Mods]
@@ -62,11 +62,12 @@ Mod=my first mod
 Mod=/home/me/mods/unfinished quest
 ```
 
-Names without a slash are subfolders of that Mods folder. A mod that is not listed loads nothing, so uninstalling is
-deleting its folder and toggling is putting a ';' in front of its line. An empty Modlist.ini loads no mod even when
-Oblivion.ini names some. A listed mod folder wins over the game's own loose files and
-over the .bsa archives, and it stays read-only: saves and INI files still go where they went before. Reordering or
-adding a mod folder takes effect on the next start. Windows keeps the original loose-files and sArchiveList scheme.
+Names without a slash are subfolders of that Mods folder; paths with a slash are relative to it unless they are
+absolute (a drive or UNC path on Windows, / on POSIX, sdmc:/ on Switch, or ~/ for the home folder). A mod that is not
+listed loads nothing, so uninstalling is deleting its folder and toggling is putting a ';' in front of its line. An
+empty Modlist.ini loads no mod even when Oblivion.ini names some. A listed mod folder wins over the game's own loose
+files and over the .bsa archives, and it stays read-only: saves and INI files still go where they went before.
+Reordering or adding a mod folder takes effect on the next start.
 
 Two further files sit next to Oblivion.ini, read once at startup and never written.
 

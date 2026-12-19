@@ -1,6 +1,4 @@
-// Windows implementation of the small INI/list helpers used by Loadorder.ini / Archives.ini / Modlist.ini.
-// Full mod-folder overlay (SetModList/IsModLayerFile read VFS) is still POSIX-only; this file only provides
-// the cross-platform list-file reads so Windows can honor Loadorder.ini/Archives.ini without the POSIX layer.
+// Windows mod-folder overlay and the INI/list helpers used by Modlist.ini / Loadorder.ini / Archives.ini.
 #ifdef _WIN32
 
 #include "Port/Platform.h"
@@ -8,120 +6,348 @@
 
 #include <windows.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <shared_mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace
 {
     static std::string g_kUserDir;
+    static std::string g_kDataRoot;
+    static std::vector<std::string> g_kModLayers;
+    static std::shared_timed_mutex g_kLayerLock;
+    static std::unordered_map<std::string, std::string> g_kLayerHits;
 
-    static void Trim(std::string& s)
+    static void Trim(std::string& akText)
     {
-        size_t a = 0;
-        while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n'))
-            a++;
-        size_t b = s.size();
-        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n'))
-            b--;
-        s = s.substr(a, b - a);
+        size_t uiStart = 0;
+        while (uiStart < akText.size() && (akText[uiStart] == ' ' || akText[uiStart] == '\t' ||
+                                           akText[uiStart] == '\r' || akText[uiStart] == '\n'))
+            uiStart++;
+        size_t uiEnd = akText.size();
+        while (uiEnd > uiStart && (akText[uiEnd - 1] == ' ' || akText[uiEnd - 1] == '\t' || akText[uiEnd - 1] == '\r' ||
+                                   akText[uiEnd - 1] == '\n'))
+            uiEnd--;
+        akText = akText.substr(uiStart, uiEnd - uiStart);
     }
 
-    static bool KeyMatch(const char* a, const char* b)
+    static bool KeyMatch(const char* apLeft, const char* apRight)
     {
-        if (!a || !b)
+        if (!apLeft || !apRight)
             return false;
-        while (*a && *b)
+        while (*apLeft && *apRight)
         {
-            char ca = *a++;
-            char cb = *b++;
-            if (ca >= 'A' && ca <= 'Z')
-                ca = (char)(ca - 'A' + 'a');
-            if (cb >= 'A' && cb <= 'Z')
-                cb = (char)(cb - 'A' + 'a');
-            if (ca != cb)
+            char cLeft = *apLeft++;
+            char cRight = *apRight++;
+            if (cLeft >= 'A' && cLeft <= 'Z')
+                cLeft = (char)(cLeft - 'A' + 'a');
+            if (cRight >= 'A' && cRight <= 'Z')
+                cRight = (char)(cRight - 'A' + 'a');
+            if (cLeft != cRight)
                 return false;
         }
-        return *a == 0 && *b == 0;
+        return *apLeft == 0 && *apRight == 0;
     }
 
-    static std::string DirOf(const std::string& p)
+    static bool StartsWithNoCase(const char* apText, const char* apPrefix)
     {
-        size_t s = p.find_last_of("\\/");
-        return s == std::string::npos ? std::string(".\\") : p.substr(0, s + 1);
+        if (!apText || !apPrefix)
+            return false;
+        while (*apPrefix)
+        {
+            char cLeft = *apText++;
+            char cRight = *apPrefix++;
+            if (!cLeft)
+                return false;
+            if (cLeft >= 'A' && cLeft <= 'Z')
+                cLeft = (char)(cLeft - 'A' + 'a');
+            if (cRight >= 'A' && cRight <= 'Z')
+                cRight = (char)(cRight - 'A' + 'a');
+            if (cLeft != cRight)
+                return false;
+        }
+        return true;
+    }
+
+    static std::string Lower(std::string akText)
+    {
+        for (size_t i = 0; i < akText.size(); i++)
+        {
+            if (akText[i] >= 'A' && akText[i] <= 'Z')
+                akText[i] = (char)(akText[i] - 'A' + 'a');
+        }
+        return akText;
+    }
+
+    static std::string Backslashes(const std::string& akPath)
+    {
+        std::string kPath = akPath;
+        for (size_t i = 0; i < kPath.size(); i++)
+        {
+            if (kPath[i] == '/')
+                kPath[i] = '\\';
+        }
+        return kPath;
+    }
+
+    static std::string TrimSeparator(std::string akPath)
+    {
+        while (akPath.size() > 3 && (akPath.back() == '\\' || akPath.back() == '/'))
+            akPath.pop_back();
+        return akPath;
+    }
+
+    static std::string FullPath(const std::string& akPath)
+    {
+        if (akPath.empty())
+            return std::string();
+        std::string kPath = Backslashes(akPath);
+        // sdmc:/ is an absolute path on Switch; Windows cannot resolve it, so keep it verbatim.
+        if (StartsWithNoCase(kPath.c_str(), "sdmc:"))
+            return kPath;
+        char acBuffer[MAX_PATH];
+        DWORD uiLength = GetFullPathNameA(kPath.c_str(), MAX_PATH, acBuffer, NULL);
+        if (!uiLength || uiLength >= MAX_PATH)
+            return kPath;
+        return std::string(acBuffer, uiLength);
+    }
+
+    static std::string DirOf(const std::string& akPath)
+    {
+        size_t uiSlash = akPath.find_last_of("\\/");
+        return uiSlash == std::string::npos ? std::string(".\\") : akPath.substr(0, uiSlash + 1);
+    }
+
+    static std::string JoinPath(const std::string& akRoot, const std::string& akName)
+    {
+        if (akRoot.empty())
+            return akName;
+        if (akRoot.back() == '\\' || akRoot.back() == '/')
+            return akRoot + akName;
+        return akRoot + "\\" + akName;
+    }
+
+    static bool IsAbsolute(const std::string& akPath)
+    {
+        return !akPath.empty() && (akPath[0] == '\\' || akPath[0] == '/' || (akPath.size() > 1 && akPath[1] == ':') ||
+                                   StartsWithNoCase(akPath.c_str(), "sdmc:"));
+    }
+
+    static bool IsDirectory(const std::string& akPath)
+    {
+        DWORD uiAttrs = GetFileAttributesA(akPath.c_str());
+        return uiAttrs != INVALID_FILE_ATTRIBUTES && (uiAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    }
+
+    static std::string HomeDir()
+    {
+        const char* pHome = getenv("USERPROFILE");
+        if (!pHome || !*pHome)
+            pHome = getenv("HOME");
+        return pHome && *pHome ? FullPath(pHome) : std::string();
     }
 
     static std::vector<std::string> ReadSectionLines(const char* apPath, const char* apSection)
     {
-        std::vector<std::string> out;
+        std::vector<std::string> kLines;
         if (!apPath || !*apPath || !apSection || !*apSection)
-            return out;
-        HANDLE h = CreateFileA(apPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
-                               FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h == INVALID_HANDLE_VALUE)
-            return out;
-        DWORD size = GetFileSize(h, NULL);
-        if (size == INVALID_FILE_SIZE || size == 0)
+            return kLines;
+        HANDLE hFile = CreateFileA(apPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                                   FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hFile == INVALID_HANDLE_VALUE)
+            return kLines;
+        DWORD uiSize = GetFileSize(hFile, NULL);
+        if (uiSize == INVALID_FILE_SIZE || uiSize == 0)
         {
-            CloseHandle(h);
-            return out;
+            CloseHandle(hFile);
+            return kLines;
         }
-        std::string buf;
-        buf.resize(size);
-        DWORD read = 0;
-        if (!ReadFile(h, &buf[0], size, &read, NULL))
+        std::string kBuffer;
+        kBuffer.resize(uiSize);
+        DWORD uiRead = 0;
+        if (!ReadFile(hFile, &kBuffer[0], uiSize, &uiRead, NULL))
         {
-            CloseHandle(h);
-            return out;
+            CloseHandle(hFile);
+            return kLines;
         }
-        CloseHandle(h);
-        buf.resize(read);
+        CloseHandle(hFile);
+        kBuffer.resize(uiRead);
 
-        bool inSection = false;
-        size_t i = 0;
-        while (i < buf.size())
+        bool bInSection = false;
+        size_t uiPos = 0;
+        while (uiPos < kBuffer.size())
         {
-            size_t e = i;
-            while (e < buf.size() && buf[e] != '\n' && buf[e] != '\r')
-                e++;
-            std::string line = buf.substr(i, e - i);
-            i = e;
-            while (i < buf.size() && (buf[i] == '\n' || buf[i] == '\r'))
-                i++;
-            Trim(line);
-            if (line.empty() || line[0] == ';' || line[0] == '#')
+            size_t uiEnd = uiPos;
+            while (uiEnd < kBuffer.size() && kBuffer[uiEnd] != '\n' && kBuffer[uiEnd] != '\r')
+                uiEnd++;
+            std::string kLine = kBuffer.substr(uiPos, uiEnd - uiPos);
+            uiPos = uiEnd;
+            while (uiPos < kBuffer.size() && (kBuffer[uiPos] == '\n' || kBuffer[uiPos] == '\r'))
+                uiPos++;
+            Trim(kLine);
+            if (kLine.empty() || kLine[0] == ';' || kLine[0] == '#')
                 continue;
-            if (line.front() == '[' && line.back() == ']')
+            if (kLine.front() == '[' && kLine.back() == ']')
             {
-                std::string sec = line.substr(1, line.size() - 2);
-                Trim(sec);
-                inSection = KeyMatch(sec.c_str(), apSection);
+                std::string kSection = kLine.substr(1, kLine.size() - 2);
+                Trim(kSection);
+                bInSection = KeyMatch(kSection.c_str(), apSection);
                 continue;
             }
-            if (inSection)
-                out.push_back(line);
+            if (bInSection)
+                kLines.push_back(kLine);
         }
-        return out;
+        return kLines;
     }
 
-    static UInt32 CopyList(const std::vector<std::string>& items, char* out, UInt32 outSize)
+    static UInt32 CopyList(const std::vector<std::string>& akItems, char* acOut, UInt32 auiSize)
     {
-        if (!out || outSize < 2)
+        if (!acOut || auiSize < 2)
             return 0;
-        UInt32 pos = 0;
-        for (size_t i = 0; i < items.size(); i++)
+        UInt32 uiPos = 0;
+        for (size_t i = 0; i < akItems.size(); i++)
         {
-            const std::string& s = items[i];
-            UInt32 need = (UInt32)s.size() + 1;
-            if (pos + need + 1 > outSize)
+            const std::string& akItem = akItems[i];
+            UInt32 uiNeed = (UInt32)akItem.size() + 1;
+            if (uiPos + uiNeed + 1 > auiSize)
                 break;
-            memcpy(out + pos, s.c_str(), need);
-            pos += need;
+            memcpy(acOut + uiPos, akItem.c_str(), uiNeed);
+            uiPos += uiNeed;
         }
-        out[pos++] = 0;
-        if (pos == 1)
-            out[1] = 0;
-        return pos;
+        acOut[uiPos++] = 0;
+        if (uiPos == 1)
+            acOut[1] = 0;
+        return uiPos;
+    }
+
+    static std::vector<std::string> ModNames(const std::string& akIniPath)
+    {
+        char acListFile[0x104];
+        std::string kListFile = akIniPath;
+        if (port::UserFilePath("Modlist.ini", acListFile, sizeof(acListFile)))
+            kListFile = acListFile;
+        PortLog("mods: list from \"%s\"\n", kListFile.c_str());
+
+        std::vector<char> kBuffer(0x4000);
+        UInt32 uiUsed = port::ReadUserList("Mods", "Mod", kBuffer.data(), (UInt32)kBuffer.size(), kListFile.c_str());
+        std::vector<std::string> kNames;
+        for (char* p = kBuffer.data(); *p && (size_t)(p - kBuffer.data()) < uiUsed; p += strlen(p) + 1)
+            kNames.push_back(p);
+        return kNames;
+    }
+
+    static std::vector<std::string> ModLayers(const std::string& akIniPath)
+    {
+        const char* pRoot = getenv("VIBLIVION_MODS");
+        std::string kRoot = FullPath(pRoot && *pRoot ? pRoot : "Mods");
+        std::vector<std::string> kLayers;
+        std::vector<std::string> kNames = ModNames(akIniPath);
+        for (size_t i = 0; i < kNames.size(); i++)
+        {
+            std::string kName = kNames[i];
+            Trim(kName);
+            if (kName.empty() || kName[0] == ';' || kName[0] == '#')
+                continue;
+            std::string kPath;
+            if (kName[0] == '~' && (kName.size() == 1 || kName[1] == '\\' || kName[1] == '/'))
+            {
+                std::string kHome = HomeDir();
+                if (kHome.empty())
+                {
+                    PortLog("mods: no home folder for the mod \"%s\"\n", kName.c_str());
+                    continue;
+                }
+                kPath = JoinPath(kHome, kName.substr(kName.size() == 1 ? 1 : 2));
+            }
+            else if (IsAbsolute(kName))
+                kPath = kName;
+            else
+                kPath = JoinPath(kRoot, kName);
+            kPath = FullPath(kPath);
+
+            DWORD uiAttrs = GetFileAttributesA(kPath.c_str());
+            if (uiAttrs == INVALID_FILE_ATTRIBUTES || !(uiAttrs & FILE_ATTRIBUTE_DIRECTORY))
+            {
+                PortLog("mods: no folder \"%s\" for the mod \"%s\"\n", kPath.c_str(), kName.c_str());
+                continue;
+            }
+            // A repeated name keeps its last place: the later entry is the one that wins.
+            std::string kKey = Lower(kPath);
+            for (size_t j = 0; j < kLayers.size(); j++)
+            {
+                if (Lower(kLayers[j]) == kKey)
+                {
+                    kLayers.erase(kLayers.begin() + j);
+                    break;
+                }
+            }
+            kLayers.push_back(kPath);
+        }
+        return kLayers;
+    }
+
+    static bool UnderLayer(const std::string& akPath)
+    {
+        std::string kPath = Lower(akPath);
+        for (size_t i = 0; i < g_kModLayers.size(); i++)
+        {
+            std::string kLayer = Lower(g_kModLayers[i]);
+            if (kPath == kLayer || kPath.compare(0, kLayer.size() + 1, kLayer + "\\") == 0)
+                return true;
+        }
+        return false;
+    }
+
+    static bool DataRemainder(const std::string& akPath, std::string& akRemainder)
+    {
+        std::string kRoot = Lower(g_kDataRoot);
+        if (kRoot.empty())
+            return false;
+        std::string kPath = Lower(akPath);
+        std::string kPrefix = kRoot + "\\";
+        if (kPath.size() <= kPrefix.size() || kPath.compare(0, kPrefix.size(), kPrefix) != 0)
+            return false;
+        akRemainder = akPath.substr(kPrefix.size());
+        return !akRemainder.empty();
+    }
+
+    static std::string LayerPath(const std::string& akRemainder, bool abFolder)
+    {
+        for (size_t i = g_kModLayers.size(); i-- > 0;)
+        {
+            std::string kPath = JoinPath(g_kModLayers[i], akRemainder);
+            DWORD uiAttrs = GetFileAttributesA(kPath.c_str());
+            if (uiAttrs == INVALID_FILE_ATTRIBUTES)
+                continue;
+            bool bFolder = (uiAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if (bFolder == abFolder)
+                return kPath;
+        }
+        return std::string();
+    }
+
+    static std::string ResolveReadString(const char* apPath)
+    {
+        std::string kPath = FullPath(apPath ? apPath : "");
+        if (kPath.empty() || g_kModLayers.empty() || UnderLayer(kPath))
+            return kPath;
+        std::string kRemainder;
+        if (!DataRemainder(kPath, kRemainder))
+            return kPath;
+        std::string kKey = Lower(kPath);
+        {
+            std::shared_lock<std::shared_timed_mutex> kLock(g_kLayerLock);
+            std::unordered_map<std::string, std::string>::const_iterator it = g_kLayerHits.find(kKey);
+            if (it != g_kLayerHits.end())
+                return it->second.empty() ? kPath : it->second;
+        }
+        std::string kHit = LayerPath(kRemainder, false);
+        std::unique_lock<std::shared_timed_mutex> kLock(g_kLayerLock);
+        g_kLayerHits[kKey] = kHit;
+        return kHit.empty() ? kPath : kHit;
     }
 }  // namespace
 
@@ -129,24 +355,47 @@ namespace port
 {
     void SetModList(const char* apIniPath)
     {
-    // Full mod overlay is not implemented on Windows yet. Keep INI dir for UserFilePath/ReadUserList.
         g_kUserDir = DirOf(apIniPath && *apIniPath ? apIniPath : "Oblivion.ini");
-        PortLog(
-            "mods: Windows mod-folder overlay not implemented; Loadorder.ini/Archives.ini list files are supported\n");
+        g_kDataRoot = TrimSeparator(FullPath("Data"));
+        std::vector<std::string> kLayers = ModLayers(JoinPath(g_kUserDir, "Oblivion.ini"));
+        {
+            std::unique_lock<std::shared_timed_mutex> kLock(g_kLayerLock);
+            g_kModLayers = kLayers;
+            g_kLayerHits.clear();
+        }
+        PortLog("mods: %u Windows mod folder(s) enabled\n", (UInt32)g_kModLayers.size());
+    }
+
+    bool IsModLayerFile(const char* apPath)
+    {
+        if (!apPath || g_kModLayers.empty())
+            return false;
+        std::string kPath = FullPath(apPath);
+        std::string kRead = ResolveReadString(kPath.c_str());
+        return Lower(kRead) != Lower(kPath);
+    }
+
+    const char* ResolveReadPathTemp(const char* apPath)
+    {
+        static thread_local char s_acBuffer[4][2048];
+        static thread_local UInt32 s_iNext = 0;
+        char* p = s_acBuffer[s_iNext++ & 3];
+        std::string kPath = ResolveReadString(apPath);
+        snprintf(p, sizeof(s_acBuffer[0]), "%s", kPath.c_str());
+        return p;
     }
 
     bool UserFilePath(const char* apName, char* acPath, UInt32 auiSize)
     {
         if (!apName || !*apName || !acPath || auiSize < 2)
             return false;
-        std::string base = g_kUserDir.empty() ? std::string(".\\") : g_kUserDir;
-        std::string path = base + apName;
-        DWORD attrs = GetFileAttributesA(path.c_str());
-        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
+        std::string kPath = JoinPath(g_kUserDir.empty() ? std::string(".\\") : g_kUserDir, apName);
+        DWORD uiAttrs = GetFileAttributesA(kPath.c_str());
+        if (uiAttrs == INVALID_FILE_ATTRIBUTES || (uiAttrs & FILE_ATTRIBUTE_DIRECTORY))
             return false;
-        if (path.size() + 1 > auiSize)
+        if (kPath.size() + 1 > auiSize)
             return false;
-        memcpy(acPath, path.c_str(), path.size() + 1);
+        memcpy(acPath, kPath.c_str(), kPath.size() + 1);
         return true;
     }
 
@@ -156,34 +405,34 @@ namespace port
             return 0;
         acOut[0] = 0;
         acOut[1] = 0;
-        std::vector<std::string> lines = ReadSectionLines(apPath, apSection);
-        std::vector<std::string> out;
-        for (size_t i = 0; i < lines.size(); i++)
+        std::vector<std::string> kLines = ReadSectionLines(apPath, apSection);
+        std::vector<std::string> kOut;
+        for (size_t i = 0; i < kLines.size(); i++)
         {
-            std::string line = lines[i];
+            std::string kLine = kLines[i];
             if (!apKey || !*apKey)
             {
-            // Bare-line mode: skip key=value entries, keep plain lines.
-                if (line.find('=') != std::string::npos)
+                // Bare-line mode: skip key=value entries, keep plain lines.
+                if (kLine.find('=') != std::string::npos)
                     continue;
-                Trim(line);
-                if (!line.empty())
-                    out.push_back(line);
+                Trim(kLine);
+                if (!kLine.empty())
+                    kOut.push_back(kLine);
                 continue;
             }
-            size_t eq = line.find('=');
-            if (eq == std::string::npos)
+            size_t uiEquals = kLine.find('=');
+            if (uiEquals == std::string::npos)
                 continue;
-            std::string key = line.substr(0, eq);
-            std::string val = line.substr(eq + 1);
-            Trim(key);
-            Trim(val);
-            if (!KeyMatch(key.c_str(), apKey))
+            std::string kKey = kLine.substr(0, uiEquals);
+            std::string kValue = kLine.substr(uiEquals + 1);
+            Trim(kKey);
+            Trim(kValue);
+            if (!KeyMatch(kKey.c_str(), apKey))
                 continue;
-            if (!val.empty())
-                out.push_back(val);
+            if (!kValue.empty())
+                kOut.push_back(kValue);
         }
-        return CopyList(out, acOut, auiSize);
+        return CopyList(kOut, acOut, auiSize);
     }
 }  // namespace port
 
