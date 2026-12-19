@@ -1802,12 +1802,17 @@ namespace port
                 PortLog("mods: no folder \"%s\" for the mod \"%s\"\n", kDir.c_str(), kName.c_str());
                 continue;
             }
-            bool bSeen = false;
-            for (const std::string& kHave : kFound)
-                if (!strcasecmp(kHave.c_str(), kDir.c_str()))
-                    bSeen = true;
-            if (!bSeen)
-                kFound.push_back(kDir);
+            // A repeated name keeps its last place, as on Windows: the later entry is the one that wins, and the
+            // layers are read back to front. Keeping the first one would make the two platforms disagree.
+            for (size_t j = 0; j < kFound.size(); j++)
+            {
+                if (!strcasecmp(kFound[j].c_str(), kDir.c_str()))
+                {
+                    kFound.erase(kFound.begin() + j);
+                    break;
+                }
+            }
+            kFound.push_back(kDir);
         }
 
         {
