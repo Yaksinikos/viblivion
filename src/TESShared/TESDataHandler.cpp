@@ -1076,65 +1076,212 @@ void TESDataHandler::SetLoadOrder(const char* apNames, UInt32 aiSize)
     ApplyLoadOrder();
 }
 
-// Puts the listed files first, in the order they were listed, and keeps masters ahead of plugins: a file's compile
-// index is its position in this list, and a plugin may only use the forms of files compiled before it. Files the
-// list does not name follow in the order they had. The nodes belong to the list; the items are never freed here.
-// Name src: inferred.
+// Loadorder.ini is authoritative: only the files it names are enabled, and their order is the compile order.
+// Master dependencies are a hard constraint, so a listed master is moved ahead of a dependent even when the list
+// had them the other way round. A dependency that is missing or not listed is warned and disables the dependent;
+// it is never silently enabled. Files not named by the list stay in the list for master resolution but unchecked.
+// The nodes belong to the list; the items are never freed here. Name src: inferred.
 void TESDataHandler::ApplyLoadOrder()
 {
     if (!pLoadOrder)
         return;
 
     // The names are resolved again every time: a rebuild of the file list makes new TESFile objects.
-    TESFile* apOrder[0x100];
-    UInt32 aiCount = 0;
-    for (char* pName = pLoadOrder; *pName && aiCount < 0x100; pName += strlen(pName) + 1)
+    std::vector<TESFile*> akOrder;
+    for (char* pName = pLoadOrder; *pName && akOrder.size() < 0x100; pName += strlen(pName) + 1)
     {
         TESFile* pFile = GetListFile(pName);
-        if (pFile)
-            apOrder[aiCount++] = pFile;
-    }
-    UInt32 uiTotal = 0;
-    for (BSSimpleList<TESFile*>* pNode = &listFiles; pNode && pNode->m_item; pNode = pNode->m_pkNext)
-        uiTotal++;
-    TESFile** apFiles = new TESFile*[uiTotal + 1];
-    bool* abPlaced = new bool[aiCount + 1];
-    UInt32 iFile = 0;
-    for (BSSimpleList<TESFile*>* pNode = &listFiles; pNode && pNode->m_item; pNode = pNode->m_pkNext)
-        apFiles[iFile++] = pNode->m_item;
-    for (UInt32 i = 0; i < aiCount; i++)
-        abPlaced[i] = false;
-
-    listFiles.RemoveAll();
-    for (SInt32 iPass = 0; iPass < 2; iPass++)
-    {
-        // The order the list gives first, then the files it does not name. Masters go first: a file's compile index
-        // comes from its position, so a plugin has to sit behind the file whose forms it uses.
-        for (UInt32 i = 0; i < aiCount; i++)
-        {
-            if (!abPlaced[i] && apOrder[i] && apOrder[i]->GetMaster() != (bool)iPass)
+        if (!pFile)
+            continue;
+        bool bDuplicate = false;
+        for (std::vector<TESFile*>::const_iterator it = akOrder.begin(); it != akOrder.end(); ++it)
+            if (*it == pFile)
             {
-                listFiles.AddTail(apOrder[i]);
-                abPlaced[i] = true; // the same name may be listed twice
+                bDuplicate = true;
+                break;
             }
-        }
-        for (UInt32 i = 0; i < iFile; i++)
+        if (!bDuplicate)
+            akOrder.push_back(pFile);
+    }
+    const UInt32 uiCount = (UInt32)akOrder.size();
+
+    // Current files, kept for the unlisted tail. Everything is disabled first so an old check state cannot leak.
+    std::vector<TESFile*> akFiles;
+    for (BSSimpleList<TESFile*>* pNode = &listFiles; pNode && pNode->m_item; pNode = pNode->m_pkNext)
+    {
+        akFiles.push_back(pNode->m_item);
+        pNode->m_item->SetChecked(false);
+    }
+    for (UInt32 i = 0; i < uiCount; i++)
+        akOrder[i]->SetChecked(true);
+
+    // Find a listed file by its file name. Master headers name plugins, not list positions.
+    struct ListedIndex
+    {
+        static UInt32 Find(const std::vector<TESFile*>& akFiles, const char* apName)
         {
-            if (apFiles[i]->GetMaster() == (bool)iPass)
+            if (!apName || !*apName)
+                return 0xFFFFFFFF;
+            for (UInt32 i = 0; i < akFiles.size(); i++)
+            {
+                const char* pName = akFiles[i]->GetFilename();
+                if (pName && !_stricmp(pName, apName))
+                    return i;
+            }
+            return 0xFFFFFFFF;
+        }
+    };
+
+    std::vector<std::vector<UInt32> > akDeps(uiCount);
+    std::vector<bool> abDisabled(uiCount, false);
+    std::vector<std::string> akWarned;
+    // Store one warning per name pair; ApplyLoadOrder runs again on every compile.
+    for (UInt32 i = 0; i < uiCount; i++)
+    {
+        TESFile* pFile = akOrder[i];
+        UInt32 uiMasters = pFile->GetMasterCount();
+        for (UInt32 m = 0; m < uiMasters; m++)
+        {
+            const char* pName = pFile->GetIndexName(m + 1);
+            if (!pName || !*pName || !_stricmp(pName, pFile->GetFilename() ? pFile->GetFilename() : ""))
                 continue;
-            bool bPlaced = false;
-            for (UInt32 n = 0; n < aiCount; n++)
-                if (abPlaced[n] && apOrder[n] == apFiles[i])
+            UInt32 uiDep = ListedIndex::Find(akOrder, pName);
+            if (uiDep != 0xFFFFFFFF)
+            {
+                if (uiDep != i)
+                    akDeps[i].push_back(uiDep);
+                continue;
+            }
+
+            // GetIndexFile resolves against the whole file list, including files the list did not enable.
+            TESFile* pMaster = pFile->GetIndexFile(m + 1);
+            std::string kKey = std::string(pFile->GetFilename() ? pFile->GetFilename() : "<unknown>");
+            kKey += "|";
+            kKey += pName;
+            bool bNew = true;
+            for (std::vector<std::string>::const_iterator it = akWarned.begin(); it != akWarned.end(); ++it)
+                if (*it == kKey)
                 {
-                    bPlaced = true;
+                    bNew = false;
                     break;
                 }
-            if (!bPlaced)
-                listFiles.AddTail(apFiles[i]);
+            if (bNew)
+            {
+                akWarned.push_back(kKey);
+                if (pMaster)
+                    Warning("loadorder: %s needs master %s, which Loadorder.ini does not enable; disabling %s",
+                        pFile->GetFilename(), pName, pFile->GetFilename());
+                else
+                    Warning("loadorder: %s needs missing master %s; disabling %s",
+                        pFile->GetFilename(), pName, pFile->GetFilename());
+            }
+            abDisabled[i] = true;
         }
     }
-    delete[] abPlaced;
-    delete[] apFiles;
+
+    // A disabled master cannot support its dependents either; repeat until the disabled set is stable.
+    bool bChanged = true;
+    while (bChanged)
+    {
+        bChanged = false;
+        for (UInt32 i = 0; i < uiCount; i++)
+        {
+            if (abDisabled[i])
+                continue;
+            for (std::vector<UInt32>::const_iterator it = akDeps[i].begin(); it != akDeps[i].end(); ++it)
+            {
+                if (!abDisabled[*it])
+                    continue;
+                const char* pName = akOrder[*it]->GetFilename();
+                std::string kKey = std::string(akOrder[i]->GetFilename() ? akOrder[i]->GetFilename() : "<unknown>");
+                kKey += "|disabled:";
+                kKey += pName ? pName : "<unknown>";
+                bool bNew = true;
+                for (std::vector<std::string>::const_iterator warn = akWarned.begin(); warn != akWarned.end(); ++warn)
+                    if (*warn == kKey)
+                    {
+                        bNew = false;
+                        break;
+                    }
+                if (bNew)
+                {
+                    akWarned.push_back(kKey);
+                    Warning("loadorder: %s needs master %s, which was disabled; disabling %s",
+                        akOrder[i]->GetFilename(), pName ? pName : "<unknown>", akOrder[i]->GetFilename());
+                }
+                abDisabled[i] = true;
+                bChanged = true;
+                break;
+            }
+        }
+    }
+
+    // Stable topological order: scan in list order, masters before plugins when both are ready. Dependencies win,
+    // so an ESM that depends on another listed ESM still follows it.
+    std::vector<bool> abPlaced(uiCount, false);
+    std::vector<TESFile*> akSorted;
+    for (UInt32 uiRemaining = uiCount; uiRemaining > 0;)
+    {
+        UInt32 uiChosen = 0xFFFFFFFF;
+        for (UInt32 uiPass = 0; uiPass < 2 && uiChosen == 0xFFFFFFFF; uiPass++)
+        {
+            for (UInt32 i = 0; i < uiCount; i++)
+            {
+                if (abPlaced[i] || (bool)akOrder[i]->GetMaster() != (uiPass == 0))
+                    continue;
+                bool bReady = true;
+                for (std::vector<UInt32>::const_iterator it = akDeps[i].begin(); it != akDeps[i].end(); ++it)
+                    if (!abPlaced[*it])
+                    {
+                        bReady = false;
+                        break;
+                    }
+                if (bReady)
+                {
+                    uiChosen = i;
+                    break;
+                }
+            }
+        }
+        if (uiChosen == 0xFFFFFFFF)
+        {
+            // A cycle has no valid order; warn once and leave the remaining files unchecked.
+            for (UInt32 i = 0; i < uiCount; i++)
+                if (!abPlaced[i] && akOrder[i]->GetFilename())
+                {
+                    Warning("loadorder: dependency cycle at %s; disabling the files in the cycle",
+                        akOrder[i]->GetFilename());
+                    break;
+                }
+            for (UInt32 i = 0; i < uiCount; i++)
+                if (!abPlaced[i])
+                    abDisabled[i] = true;
+            break;
+        }
+        akSorted.push_back(akOrder[uiChosen]);
+        abPlaced[uiChosen] = true;
+        uiRemaining--;
+    }
+
+    for (UInt32 i = 0; i < uiCount; i++)
+        akOrder[i]->SetChecked(!abDisabled[i]);
+
+    listFiles.RemoveAll();
+    for (std::vector<TESFile*>::const_iterator it = akSorted.begin(); it != akSorted.end(); ++it)
+        listFiles.AddTail(*it);
+    // Unlisted files stay after them for master name resolution; they are unchecked and never compiled.
+    for (std::vector<TESFile*>::const_iterator it = akFiles.begin(); it != akFiles.end(); ++it)
+    {
+        bool bListed = false;
+        for (UInt32 i = 0; i < uiCount; i++)
+            if (akOrder[i] == *it)
+            {
+                bListed = true;
+                break;
+            }
+        if (!bListed)
+            listFiles.AddTail(*it);
+    }
 }
 #endif // VIBLIVION
 
@@ -1152,6 +1299,8 @@ SInt32 TESDataHandler::CompileFiles(bool abDownloadedContentOnly, bool abUpdateP
 #endif
 #ifdef VIBLIVION
     // The scan of the folders orders the files by time stamp, so the list order is restored here, on every compile.
+    // With Loadorder.ini this is strict: unlisted files stay unchecked and are never compiled.
+    const bool bLoadOrder = pLoadOrder != 0;
     ApplyLoadOrder();
 #endif
     SetSaveLoad(true);
@@ -1181,6 +1330,7 @@ SInt32 TESDataHandler::CompileFiles(bool abDownloadedContentOnly, bool abUpdateP
         pfile->GenIndexTable(GetFileList(), true);
         if (!pfile->IsFileVersionTooHigh())
         {
+            bool bDisabledByMaster = false;
             UInt32 count = pfile->GetMasterCount();
             for (UInt32 index = 0; index < count; index++)
             {
@@ -1194,7 +1344,24 @@ SInt32 TESDataHandler::CompileFiles(bool abDownloadedContentOnly, bool abUpdateP
                     SetSaveLoad(false);
                     return false;
                 }
+#ifdef VIBLIVION
+                // Loadorder.ini is the enabled set. A master it does not name must not be resurrected here;
+                // the dependent cannot compile without it, so leave the dependent off as well.
+                if (bLoadOrder && !psearch->GetChecked())
+                {
+                    Warning("loadorder: %s needs master %s, which Loadorder.ini does not enable; disabling %s",
+                        pfile->GetFilename(), pfile->GetIndexName(index + 1) ? pfile->GetIndexName(index + 1) : "<unknown>",
+                        pfile->GetFilename());
+                    bDisabledByMaster = true;
+                    continue;
+                }
+#endif
                 psearch->SetChecked(true);
+            }
+            if (bDisabledByMaster)
+            {
+                pfile->SetChecked(false);
+                continue;
             }
         }
         else

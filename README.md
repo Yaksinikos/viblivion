@@ -85,7 +85,8 @@ Order of Spellcraft - Legacy of Blue Sea.esp
 ```
 
 A master stays ahead of the plugins that use it whatever the page says, and a listed name with no file behind it is
-reported and skipped.
+reported and skipped. If a listed file needs a master that is missing or not listed, that file is disabled with a
+warning; an unlisted master is never switched on automatically. Dependency cycles are reported and disabled too.
 
 An Archives.ini replaces the [Archive] sArchiveList setting, one archive per line, where the last line is the one that
 wins:
