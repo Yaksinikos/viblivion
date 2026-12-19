@@ -786,6 +786,9 @@ class NiAVObject;
 #include "TESShared/TESTerrainLODManager.h"
 #include "TESShared/MenuGameSettings.h"
 #include "Port/Platform.h"
+#ifdef VIBLIVION
+#include "Port/PortLog.h"     // LoadPluginsByOrder reports the list it read
+#endif
 #if defined(_WIN32) && defined(VIBLIVION_SDL)
 #include "RHI/RHI.h"
 #endif
@@ -3145,6 +3148,56 @@ static inline const char* TestFileName(Setting* setting)
     return setting ? setting->String() : 0;
 }
 
+#ifdef VIBLIVION
+// The plugins listed by a Loadorder.ini next to Oblivion.ini, in the order it lists them: an [ESM] section for the
+// masters and an [ESP] section for the plugins, one file name per line. Plugins.txt only ever switches plugins on,
+// so the order of its lines was never used; here the order is applied to the file list as well. Returns false when
+// there is no such file, so the game keeps the original behaviour.
+// Name src: inferred.
+static bool LoadPluginsByOrder()
+{
+    char acFile[0x104];
+    if (!port::UserFilePath("Loadorder.ini", acFile, sizeof(acFile)))
+        return false;
+
+    // Both sections in one list, [ESM] masters ahead of the [ESP] plugins, because that is the order the file gives.
+    char acNames[0x4000];
+    UInt32 uiUsed = 0;
+    acNames[0] = 0;
+    UInt32 uiCount = 0;
+    for (SInt32 iPass = 0; iPass < 2; iPass++)
+    {
+        char acList[0x4000];
+        if (!port::ReadUserList(iPass ? "ESP" : "ESM", 0, acList, sizeof(acList), acFile))
+            continue;
+        for (char* pName = acList; *pName; pName += strlen(pName) + 1)
+        {
+            TESFile* pPlugin = pDataHandler->GetListFile(pName);
+            if (!pPlugin)
+            {
+                PortLog("loadorder: no file \"%s\"\n", pName);
+                continue;
+            }
+            pPlugin->SetChecked(true);
+            // CompileFiles takes 0xFF files at most, so the same room is enough here.
+            UInt32 uiLen = strlen(pName) + 1;
+            if (uiCount >= 0x100 || uiUsed + uiLen + 1 > sizeof(acNames))
+                break;
+            memcpy(acNames + uiUsed, pName, uiLen);
+            uiUsed += uiLen;
+            acNames[uiUsed] = 0;
+            uiCount++;
+        }
+    }
+    if (!uiCount)
+        return false;
+
+    PortLog("loadorder: %d plugin(s) from \"%s\"\n", (int)uiCount, acFile);
+    pDataHandler->SetLoadOrder(acNames, uiUsed + 1);
+    return true;
+}
+#endif // VIBLIVION
+
 // Name & args src: OR PDB.
 // FUNCTION PC1.2.1 0x00406360 XB1.2.1 0x82116108 PC1.2 0x00406330 PC1.1 0x00405C40 PC1.0 0x00405D70 XB1.0 ?.
 void Main::InitTES(NiNode* pScene)
@@ -3238,7 +3291,13 @@ void Main::InitTES(NiNode* pScene)
     FILE* pPluginFile = fopen("Plugins.txt", "r"); // the Xbox list sits in the game root
     if (!(pPluginFile ? LoadPluginsFromFile(pPluginFile) : false) && !bFilesChecked)
 #else
+#ifdef VIBLIVION
+    // A Loadorder.ini takes the place of Plugins.txt, and of its order, which the game ignores.
+    if (!LoadPluginsByOrder() && !LoadPluginsFromFile(BSUtilities::pLocalAppDataPath, pAppPluginSourceName)
+        && !bFilesChecked)
+#else
     if (!LoadPluginsFromFile(BSUtilities::pLocalAppDataPath, pAppPluginSourceName) && !bFilesChecked)
+#endif
 #endif
     {
         TESFile* pFile = pDataHandler->GetListFile("Oblivion.esm");
