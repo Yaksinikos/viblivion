@@ -175,6 +175,7 @@ namespace
     {
         std::vector<std::string> kNames;
         std::vector<unsigned char> kTypes;
+        std::vector<std::string> kDirs;  // folder each name was listed in (a mod layer for merged names)
     };
     std::mutex g_kFindLock;
     std::unordered_map<std::string, FindList>* g_pFindLists;
@@ -266,6 +267,17 @@ namespace
                 return kTried;
         }
         return std::string();
+    }
+
+    // The mod directory at aiIndex mirroring a resolved Data folder, empty when it has none. Only for a folder
+    // below Data: DataRemainder answers 0 for the Data folder itself, which is the mod directory's root.
+    std::string LayerFolderAt(const std::string& akDir, size_t aiIndex)
+    {
+        const char* pRest = DataRemainder(akDir);
+        std::string kTried =
+            Resolve(pRest ? (g_kModLayers[aiIndex] + "/" + pRest).c_str() : g_kModLayers[aiIndex].c_str());
+        struct stat s;
+        return !stat(kTried.c_str(), &s) && S_ISDIR(s.st_mode) ? kTried : std::string();
     }
 
     static std::string LowerKey(const std::string& s)
@@ -706,6 +718,7 @@ namespace
         std::string kDir;
         std::vector<std::string> kNames;
         std::vector<unsigned char> kTypes;   // d_type of each name
+        std::vector<std::string> kDirs;  // folder each name came from, same order as kNames
         size_t uiNext;
         bool bBasic;   // FindExInfoBasic: name and directory flag only, no stat when d_type answers
         Find() : uiNext(0), bBasic(false) { iType = port::kFind; }
@@ -716,7 +729,8 @@ namespace
         while (f->uiNext < f->kNames.size())
         {
             const unsigned char ucType = f->kTypes[f->uiNext];
-            const std::string& n = f->kNames[f->uiNext++];
+            const size_t uiAt = f->uiNext++;
+            const std::string& n = f->kNames[uiAt];
             if (f->bBasic && (ucType == DT_DIR || ucType == DT_REG))
             {
                 memset(d, 0, sizeof(*d));
@@ -724,7 +738,7 @@ namespace
                 snprintf(d->cFileName, sizeof(d->cFileName), "%s", n.c_str());
                 return true;
             }
-            std::string kFull = f->kDir + "/" + n;
+            std::string kFull = (f->kDirs.size() == f->kNames.size() ? f->kDirs[uiAt] : f->kDir) + "/" + n;
             struct stat s;
             if (stat(kFull.c_str(), &s))
                 continue;
@@ -744,6 +758,25 @@ namespace
         return false;
     }
 
+    // Adds the names of a folder to a listing, keeping the first one seen. False when it cannot be opened.
+    bool ListInto(const std::string& akDir, FindList& arList, std::unordered_set<std::string>& arSeen)
+    {
+        DIR* d = opendir(akDir.c_str());
+        if (!d)
+            return false;
+        while (dirent* e = readdir(d))
+        {
+            std::string kLow = Lower(e->d_name, strlen(e->d_name));
+            if (!arSeen.insert(kLow).second)
+                continue;  // a higher priority mod already supplied this name
+            arList.kNames.push_back(e->d_name);
+            arList.kTypes.push_back(e->d_type);
+            arList.kDirs.push_back(akDir);
+        }
+        closedir(d);
+        return true;
+    }
+
     Find* StartFind(const char* apSpec)
     {
         std::string kSpec(apSpec);
@@ -757,28 +790,33 @@ namespace
         Find* f = new Find;
         f->kDir = kDir.empty() ? std::string(".") : Resolve(kDir.c_str());
         bool bWild = kPattern.find_first_of("*?") != std::string::npos;
-        if (UnderData(f->kDir))
+        bool bData = UnderData(f->kDir);
+        if (bData || UnderLayer(f->kDir))
         {
+            // The same canonical key form as the layer cache, so one folder has one listing whatever its casing.
+            std::string kFindKey = LowerKey(f->kDir);
             std::lock_guard<std::mutex> kFind(g_kFindLock);
             if (!g_pFindLists)
                 g_pFindLists = new std::unordered_map<std::string, FindList>;
-            auto it = g_pFindLists->find(f->kDir);
+            auto it = g_pFindLists->find(kFindKey);
             if (it == g_pFindLists->end())
             {
-                DIR* d = opendir(f->kDir.c_str());
-                if (!d)
+                FindList kList;
+                std::unordered_set<std::string> kSeen;
+                // Mod folders come first: a name they supply hides the game's own.
+                if (bData)
+                    for (size_t i = g_kModLayers.size(); i-- > 0;)
+                    {
+                        std::string kLayer = LayerFolderAt(f->kDir, i);
+                        if (!kLayer.empty())
+                            ListInto(kLayer, kList, kSeen);
+                    }
+                if (!ListInto(f->kDir, kList, kSeen) && kList.kNames.empty())
                 {
                     delete f;
                     return 0;
                 }
-                FindList kList;
-                while (dirent* e = readdir(d))
-                {
-                    kList.kNames.push_back(e->d_name);
-                    kList.kTypes.push_back(e->d_type);
-                }
-                closedir(d);
-                it = g_pFindLists->emplace(f->kDir, std::move(kList)).first;
+                it = g_pFindLists->emplace(kFindKey, std::move(kList)).first;
             }
             const FindList& l = it->second;
             for (size_t i = 0; i < l.kNames.size(); i++)
@@ -787,6 +825,7 @@ namespace
                 {
                     f->kNames.push_back(l.kNames[i]);
                     f->kTypes.push_back(l.kTypes[i]);
+                    f->kDirs.push_back(l.kDirs[i]);
                 }
             return f;
         }
@@ -803,6 +842,7 @@ namespace
             {
                 f->kNames.push_back(e->d_name);
                 f->kTypes.push_back(e->d_type);
+                f->kDirs.push_back(f->kDir);
             }
         }
         closedir(d);
