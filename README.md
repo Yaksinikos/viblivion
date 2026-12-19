@@ -68,10 +68,10 @@ Mod=/home/me/mods/unfinished quest
 
 Names without a slash are subfolders of that Mods folder; paths with a slash are relative to it unless they are
 absolute (a drive or UNC path on Windows, / on POSIX, sdmc:/ on Switch, or ~/ for the home folder). A mod that is not
-listed loads nothing, so uninstalling is deleting its folder and toggling is putting a ';' or a '#' in front of its line. An empty Modlist.ini
-loads no mod even when Oblivion.ini names some. A listed mod folder wins over the game's own loose files and over the
-.bsa archives, and it stays read-only: saves and INI files still go where they went before. Reordering or adding a mod
-folder takes effect on the next start.
+listed loads nothing, so uninstalling is deleting its folder and toggling is putting a ';' or a '#' in front of its
+line. An empty Modlist.ini loads no mod even when Oblivion.ini names some. A listed mod folder wins over the game's own
+loose files and over the .bsa archives, and it stays read-only: saves and INI files still go where they went before.
+Reordering or adding a mod folder takes effect on the next start.
 
 A mod folder also answers a search that asks for several files at once, the way the engine looks up a wildcard texture,
 a sound folder or a plugin. Its files join the listing and a name it supplies hides the same name below Data, so a mod
@@ -80,9 +80,41 @@ adding to a random sound or a loose mesh folder works without touching the game'
 | | Windows | Linux | macOS | Switch |
 | --- | --- | --- | --- | --- |
 | Mod folders over Data, for reads and listings | yes | yes | yes | yes |
-| Modlist.ini | yes | yes | yes | yes |
+| Modlist.ini, Loadorder.ini, Archives.ini | yes | yes | yes | yes |
 | Absolute path in a mod line | C:\... or \\server\share | /... | /... | /... or sdmc:/... |
 | Writes ever going into a mod folder | no | no | no | no |
+
+Two further files sit next to Oblivion.ini, read once at startup and never written.
+
+A Loadorder.ini replaces Plugins.txt. That file only switches plugins on - the game sorts them by hand, so the order of
+its lines was never used. Here the order is the one on the page, top line loads first, and a plugin that is not listed
+stays off:
+
+```ini
+[ESM]
+; masters
+Oblivion.esm
+[ESP]
+; plugins, top line loads first
+Unofficial Oblivion Patch.esp
+Order of Spellcraft - Legacy of Blue Sea.esp
+```
+
+A master stays ahead of the plugins that use it whatever the page says, and a listed name with no file behind it is
+reported and skipped. If a listed file needs a master that is missing or not listed, that file is disabled with a
+warning; an unlisted master is never switched on automatically. Dependency cycles are reported and disabled too.
+
+An Archives.ini replaces the [Archive] sArchiveList setting, one archive per line, where the last line is the one that
+wins:
+
+```ini
+[BSA]
+; one archive per line, later lines override earlier ones
+Oblivion - Meshes.bsa
+my first mod - Textures.bsa
+```
+
+The archives named after the loaded plugins are still found on their own and are searched after these ones.
 
 ## Settings
 
