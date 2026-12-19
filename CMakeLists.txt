@@ -243,6 +243,7 @@ endif()
 
 if(WIN32)
     add_executable(Oblivion WIN32 ${Oblivion_SOURCES} ${CMAKE_SOURCE_DIR}/build/link/Oblivion.res)
+    target_sources(Oblivion PRIVATE ${SRC}/Port/Win32/UserListsWin32.cpp)
 else()
     add_executable(Oblivion ${Oblivion_SOURCES})
 endif()

@@ -309,10 +309,11 @@ bool Archive::CheckInvalidateFile(BSFileEntry* apFile, const char* apFileName)
             LARGE_INTEGER archiveTime;
             archiveTime.QuadPart = ArchiveFileTime;
 #ifdef VIBLIVION
-            // A file in a mod folder replaces the archive entry whatever its time stamp is.
-            bool bLayered = port::IsModLayerFile(pfilename);
-            if (LooseFileExists(pfilename) &&
-                (bLayered || (_stat(pfilename, &stats) != -1 && stats.st_mtime > archiveTime.QuadPart)))
+            // A file in a mod folder replaces the archive entry whatever its time stamp is (including mod-only
+            // files not present in Data). IsModLayerFile is cached; avoid stat when no loose/mod candidate exists.
+            const bool bLayered = port::IsModLayerFile(pfilename);
+            const bool bLoose = LooseFileExists(pfilename);
+            if (bLayered || (bLoose && _stat(pfilename, &stats) != -1 && stats.st_mtime > archiveTime.QuadPart))
 #else
             if (_stat(pfilename, &stats) != -1 &&
                 stats.st_mtime > archiveTime.QuadPart)
@@ -695,61 +696,95 @@ bool ArchiveManager::OpenMasterArchives()
     char pPlugName[260];
     char pPluginsTxtPath[260];
     sprintf(pPluginsTxtPath, "%sPlugins.txt", BSUtilities::pLocalAppDataPath);
-    FILE* pPlugins = fopen(pPluginsTxtPath, "r");
+    FILE* pPlugins = NULL;
+#ifdef VIBLIVION
+    // Loadorder.ini replaces Plugins.txt for plugin selection; use it as the plugin-BSA source too so a stale
+    // Plugins.txt cannot block or mix in the wrong plugin archives.
+    if (bOrderFile)
+    {
+        SendInitFlowMessage("Loadorder.ini present, skipping Plugins.txt for plugin BSAs");
+    }
+    else
+#endif
+    {
+        pPlugins = fopen(pPluginsTxtPath, "r");
+    }
     if (pPlugins)
     {
         while (!feof(pPlugins))
         {
-            fgets(pPlugName, sizeof(pPlugName), pPlugins);
+            if (!fgets(pPlugName, sizeof(pPlugName), pPlugins))
+                break;
             if (pPlugName[0] == '#' || !pPlugName[0] || pPlugName[0] == '\n')
+                continue;
+            // Trim line endings; fgets leaves them and they break extension checks.
+            size_t uiLen = strlen(pPlugName);
+            while (uiLen > 0 && (pPlugName[uiLen - 1] == '\n' || pPlugName[uiLen - 1] == '\r' || pPlugName[uiLen - 1] == ' ' || pPlugName[uiLen - 1] == '\t'))
+                pPlugName[--uiLen] = 0;
+            if (!uiLen)
                 continue;
 
 #if OBLIVION_VERSION < OBLIVION_1_2_0214
             // 1.2 change: plugin archives were found by wildcard per .esp; before, each .esp or .esm line
             // named exactly one .bsa that was added when it existed.
-            char* pext = strstr(pPlugName, ".esp");
-            if (!pext)
-                pext = strstr(pPlugName, ".esm");
+            char* pext = NULL;
+            if (uiLen > 4 && _stricmp(pPlugName + uiLen - 4, ".esp") == 0)
+                pext = pPlugName + uiLen - 4;
+            else if (uiLen > 4 && _stricmp(pPlugName + uiLen - 4, ".esm") == 0)
+                pext = pPlugName + uiLen - 4;
             if (!pext)
                 continue;
             strcpy(pext, ".bsa");
 
-            strcpy(pPlugArchivePath, "Data\\");
-            strcat(pPlugArchivePath, pPlugName);
+            if (snprintf(pPlugArchivePath, sizeof(pPlugArchivePath), "Data\\%s", pPlugName) >= (int)sizeof(pPlugArchivePath))
+                continue;
             if (_access(pPlugArchivePath, 0) == -1)
                 continue;
-            if (pstring[strlen(pstring) - 2] == '\n')
-                pstring[strlen(pstring) - 2] = 0;
-            strcat(pstring, ", ");
-            strcat(pstring, pPlugName);
+            {
+                size_t uiCur = strlen(pstring);
+                size_t uiAdd = strlen(pPlugName);
+                if (uiCur + uiAdd + 3 < 0x8000)
+                {
+                    if (uiCur > 0) { strcat(pstring, ", "); uiCur += 2; }
+                    strcat(pstring, pPlugName);
+                }
+            }
 #else
-            char* pext = strstr(pPlugName, ".esp");
+            char* pext = NULL;
+            if (uiLen > 4 && _stricmp(pPlugName + uiLen - 4, ".esp") == 0)
+                pext = pPlugName + uiLen - 4;
+            else if (uiLen > 4 && _stricmp(pPlugName + uiLen - 4, ".esm") == 0)
+                pext = pPlugName + uiLen - 4;
             if (!pext)
                 continue;
             strcpy(pext, "*.bsa");
 
-            strcpy(pPlugArchivePath, "Data\\");
-            strcat(pPlugArchivePath, pPlugName);
+            if (snprintf(pPlugArchivePath, sizeof(pPlugArchivePath), "Data\\%s", pPlugName) >= (int)sizeof(pPlugArchivePath))
+                continue;
             struct _finddata64i32_t findData;
             intptr_t hFile = _findfirst64i32(pPlugArchivePath, &findData);
             if (hFile == -1)
                 continue;
             do
             {
-                if (pstring[strlen(pstring) - 2] == '\n')
-                    pstring[strlen(pstring) - 2] = 0;
-                strcat(pstring, ", ");
+                size_t uiCur = strlen(pstring);
+                size_t uiAdd = strlen(findData.name);
+                if (uiCur + uiAdd + 3 >= 0x8000)
+                    break;
+                if (uiCur > 0) strcat(pstring, ", ");
                 strcat(pstring, findData.name);
             }
             while (_findnext64i32(hFile, &findData) == 0);
+            _findclose(hFile);
 #endif
         }
+        fclose(pPlugins);
     }
 
 #ifdef VIBLIVION
     // Those archives are named after Plugins.txt lines, so a Loadorder.ini, which replaces that file, has to name
     // them instead. Both sections are used, and a .esm gets its archives too: retail looks only for .esp here.
-    if (!pPlugins && bOrderFile)
+    if (bOrderFile)
     {
         // Both sections name plugins, and one list holds them so that neither section hides the other.
         char acPlugins[0x4000];
@@ -762,11 +797,11 @@ bool ArchiveManager::OpenMasterArchives()
                 continue;
             for (char* p = acSection; *p; p += strlen(p) + 1)
             {
-                UInt32 uiLen = strlen(p) + 1;
-                if (uiPlugins + uiLen + 1 > sizeof(acPlugins))
+                UInt32 uiNameLen = (UInt32)strlen(p) + 1;
+                if (uiPlugins + uiNameLen + 1 > sizeof(acPlugins))
                     break;
-                memcpy(acPlugins + uiPlugins, p, uiLen);
-                uiPlugins += uiLen;
+                memcpy(acPlugins + uiPlugins, p, uiNameLen);
+                uiPlugins += uiNameLen;
                 acPlugins[uiPlugins] = 0;
             }
         }
@@ -775,25 +810,41 @@ bool ArchiveManager::OpenMasterArchives()
             for (char* p = acPlugins; *p; p += strlen(p) + 1)
             {
                 char acPlugin[260];
-                strcpy(acPlugin, p);
-                char* pext = strstr(acPlugin, ".esp");
-                if (!pext)
-                    pext = strstr(acPlugin, ".esm");
+                size_t uiNameLen = strlen(p);
+                // Trim whitespace defensively.
+                while (uiNameLen > 0 && (p[uiNameLen - 1] == ' ' || p[uiNameLen - 1] == '\t' || p[uiNameLen - 1] == '\r' || p[uiNameLen - 1] == '\n'))
+                    uiNameLen--;
+                if (uiNameLen == 0 || uiNameLen >= sizeof(acPlugin))
+                {
+                    if (uiNameLen >= sizeof(acPlugin))
+                        SendInitFlowMessage("Loadorder.ini plugin name too long, skipping");
+                    continue;
+                }
+                memcpy(acPlugin, p, uiNameLen);
+                acPlugin[uiNameLen] = 0;
+                char* pext = NULL;
+                if (uiNameLen > 4 && _stricmp(acPlugin + uiNameLen - 4, ".esp") == 0)
+                    pext = acPlugin + uiNameLen - 4;
+                else if (uiNameLen > 4 && _stricmp(acPlugin + uiNameLen - 4, ".esm") == 0)
+                    pext = acPlugin + uiNameLen - 4;
                 if (!pext)
                     continue;
                 strcpy(pext, "*.bsa");
 
                 char acFound[260];
-                sprintf(acFound, "Data\\%s", acPlugin);
+                if (snprintf(acFound, sizeof(acFound), "Data\\%s", acPlugin) >= (int)sizeof(acFound))
+                    continue;
                 struct _finddata64i32_t kData;
                 intptr_t hFound = _findfirst64i32(acFound, &kData);
                 if (hFound == -1)
                     continue;
                 do
                 {
-                    if (strlen(pstring) + strlen(kData.name) + 3 > 0x8000)
+                    size_t uiCur = strlen(pstring);
+                    size_t uiAdd = strlen(kData.name);
+                    if (uiCur + uiAdd + 3 >= 0x8000)
                         break;
-                    strcat(pstring, ", ");
+                    if (uiCur > 0) strcat(pstring, ", ");
                     strcat(pstring, kData.name);
                 }
                 while (_findnext64i32(hFound, &kData) == 0);

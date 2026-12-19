@@ -4,6 +4,7 @@
 // missing and the folder changed. Files the game creates through this layer go into the cache directly.
 #ifndef _WIN32
 
+#include "Port/Platform.h"
 #include "Port/Win32Compat.h"
 #include "Port/Posix/HandlePosix.h"
 #include "Port/PortLog.h"
@@ -279,17 +280,26 @@ namespace
         return !stat(kTried.c_str(), &s) && S_ISDIR(s.st_mode) ? kTried : std::string();
     }
 
+    static std::string LowerKey(const std::string& s)
+    {
+        std::string k = s;
+        for (size_t i = 0; i < k.size(); ++i)
+            k[i] = (k[i] >= 'A' && k[i] <= 'Z') ? (char)(k[i] - 'A' + 'a') : k[i];
+        return k;
+    }
+
     // Read path with the mod layers in front of the Data folder: the file a layer has, else the resolved path.
     std::string ResolveRead(const char* apPath)
     {
         std::string kPath = Resolve(apPath);
         if (g_kModLayers.empty() || UnderLayer(kPath))
             return kPath;
+        const std::string kKey = LowerKey(kPath);  // normalize case to avoid duplicate cache misses/scans
         {
             std::shared_lock<std::shared_timed_mutex> l(g_kCacheLock);
             if (g_pLayerHits)
             {
-                auto it = g_pLayerHits->find(kPath);
+                auto it = g_pLayerHits->find(kKey);
                 if (it != g_pLayerHits->end())
                     return it->second.empty() ? kPath : it->second;
             }
@@ -298,7 +308,7 @@ namespace
         std::unique_lock<std::shared_timed_mutex> l(g_kCacheLock);
         if (!g_pLayerHits)
             g_pLayerHits = new std::unordered_map<std::string, std::string>;
-        (*g_pLayerHits)[kPath] = kHit;
+        (*g_pLayerHits)[kKey] = kHit;
         return kHit.empty() ? kPath : kHit;
     }
 }
@@ -340,7 +350,12 @@ namespace port
 
     bool IsModLayerFile(const char* apPath)
     {
-        return apPath && !g_kModLayers.empty() && !LayerPath(Resolve(apPath), false).empty();
+        if (!apPath || g_kModLayers.empty())
+            return false;
+        // Use the same cached read-resolution as file opens to avoid per-call layer stat scans (hot on Switch SD).
+        std::string kResolved = Resolve(apPath);
+        std::string kRead = ResolveRead(apPath);
+        return !kRead.empty() && kRead != kResolved;
     }
 
     int MakeDirectory(const char* apPath)
@@ -416,8 +431,11 @@ namespace
 HANDLE CreateFileA(LPCSTR lpFileName, DWORD dwDesiredAccess, DWORD, LPSECURITY_ATTRIBUTES, DWORD dwCreationDisposition,
                    DWORD dwFlagsAndAttributes, HANDLE)
 {
-    // Only an open that can neither create nor truncate may land in a mod directory.
-    bool bRead = !(dwDesiredAccess & (GENERIC_WRITE | GENERIC_ALL)) && dwCreationDisposition == OPEN_EXISTING;
+    // Only a non-destructive read open may land in a mod directory. Delete-on-close is destructive even without
+    // GENERIC_WRITE, so it must never resolve to a mod-layer file.
+    const bool bDeleteOnClose = (dwFlagsAndAttributes & FILE_FLAG_DELETE_ON_CLOSE) != 0;
+    bool bRead =
+        !(dwDesiredAccess & (GENERIC_WRITE | GENERIC_ALL)) && dwCreationDisposition == OPEN_EXISTING && !bDeleteOnClose;
     const char* p = bRead ? port::ResolveReadPathTemp(lpFileName) : port::ResolvePathTemp(lpFileName);
     int iFlags = (dwDesiredAccess & (GENERIC_WRITE | GENERIC_ALL)) ? ((dwDesiredAccess & (GENERIC_READ | GENERIC_ALL)) ? O_RDWR : O_WRONLY)
                                                                   : O_RDONLY;
@@ -775,10 +793,14 @@ namespace
         bool bData = UnderData(f->kDir);
         if (bData || UnderLayer(f->kDir))
         {
+            std::string kFindKey = f->kDir;
+            for (size_t i = 0; i < kFindKey.size(); ++i)
+                kFindKey[i] =
+                    (kFindKey[i] >= 'A' && kFindKey[i] <= 'Z') ? (char)(kFindKey[i] - 'A' + 'a') : kFindKey[i];
             std::lock_guard<std::mutex> kFind(g_kFindLock);
             if (!g_pFindLists)
                 g_pFindLists = new std::unordered_map<std::string, FindList>;
-            auto it = g_pFindLists->find(f->kDir);
+            auto it = g_pFindLists->find(kFindKey);
             if (it == g_pFindLists->end())
             {
                 FindList kList;
@@ -796,7 +818,7 @@ namespace
                     delete f;
                     return 0;
                 }
-                it = g_pFindLists->emplace(f->kDir, std::move(kList)).first;
+                it = g_pFindLists->emplace(kFindKey, std::move(kList)).first;
             }
             const FindList& l = it->second;
             for (size_t i = 0; i < l.kNames.size(); i++)
@@ -955,7 +977,9 @@ BOOL DeleteFileA(LPCSTR lpFileName)
 
 BOOL CopyFileA(LPCSTR lpExistingFileName, LPCSTR lpNewFileName, BOOL bFailIfExists)
 {
-    std::string kFrom = Resolve(lpExistingFileName), kTo = Resolve(lpNewFileName);
+    // Read source through mod overlay (Data files may be mod-provided); never write into a mod folder.
+    std::string kFrom = lpExistingFileName ? ResolveRead(lpExistingFileName) : std::string();
+    std::string kTo = lpNewFileName ? Resolve(lpNewFileName) : std::string();
     int in = open(kFrom.c_str(), O_RDONLY | O_CLOEXEC);
     if (in < 0)
     {
@@ -1671,7 +1695,7 @@ namespace port
 {
     // The full path of a file beside the loaded Oblivion.ini, in the filesystem's own spelling. False unless such a
     // file exists, which is what makes every list here optional: no file, no override of the game's settings.
-    bool UserFilePath(const char* apName, char* acPath, DWORD auiSize)
+    bool UserFilePath(const char* apName, char* acPath, UInt32 auiSize)
     {
         if (g_kUserDir.empty() || !apName || !*apName || !acPath || auiSize < 2)
             return false;
@@ -1685,7 +1709,7 @@ namespace port
 
     // One list file's section entries in line order, see GetPrivateProfileListA. Returns the bytes written, so a
     // missing file, a missing section and an empty section all read as nothing listed.
-    DWORD ReadUserList(const char* apSection, const char* apKey, char* acOut, DWORD auiSize, const char* apPath)
+    UInt32 ReadUserList(const char* apSection, const char* apKey, char* acOut, UInt32 auiSize, const char* apPath)
     {
         if (!apSection || !acOut || auiSize < 2 || !apPath)
             return 0;
@@ -1714,10 +1738,34 @@ namespace port
         std::vector<std::string> kFound;
         for (const std::string& kName : kWanted)
         {
-            // A name without a separator is a folder below the mods root; anything else is a full path.
+            // Bare name (no separator) is a folder below the mods root. Absolute paths (/, X:\, \\, sdmc:/) are
+            // used as-is. Relative paths containing separators are treated as mod-root-relative (portable modlists).
             std::string kDir = kName;
-            if (!strpbrk(kDir.c_str(), "/\\"))
-                kDir = std::string(pRoot) + "/" + kName;
+            const bool bAbs = (!kDir.empty() && (kDir[0] == '/' || kDir[0] == '\\')) ||
+                              (kDir.size() > 1 && kDir[1] == ':') ||
+                              (kDir.size() > 6 && (!strncasecmp(kDir.c_str(), "sdmc:/", 6)));
+            const bool bHasSep = strpbrk(kDir.c_str(), "/\\") != 0;
+            if (!bAbs)
+            {
+                // "~" expands to home for convenience.
+                if (!kDir.empty() && kDir[0] == '~')
+                {
+                    const char* pHome = getenv("HOME");
+                    if (pHome && *pHome)
+                        kDir = std::string(pHome) + kDir.substr(1);
+                    else
+                        kDir = kDir.substr(1);
+                }
+                else if (!bHasSep)
+                {
+                    kDir = std::string(pRoot) + "/" + kName;
+                }
+                else
+                {
+                    // Relative subpath (e.g. UI/DarNified): anchor under mod root, not process CWD.
+                    kDir = std::string(pRoot) + "/" + kDir;
+                }
+            }
             kDir = Resolve(kDir.c_str());
             struct stat kStat;
             if (stat(kDir.c_str(), &kStat) || !S_ISDIR(kStat.st_mode))

@@ -461,11 +461,6 @@ public:
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     bool GetClearingData() { return bClearingData; }
-#ifdef VIBLIVION
-private:
-    // Loadorder.ini plugin names, see SetLoadOrder. 0 while no such file was read. Name src: inferred.
-    char* pLoadOrder;
-#endif // VIBLIVION
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     void SetActiveFile(TESFile* aActiveFile) { pActiveFile = aActiveFile; }
@@ -473,6 +468,11 @@ public:
     // Name src: FNV PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     UInt32 GetNextFormID() { return iNextID; }
+#ifdef VIBLIVION
+private:
+    // Loadorder.ini plugin names, see SetLoadOrder. 0 while no such file was read. Name src: inferred.
+    char* pLoadOrder;
+#endif // VIBLIVION
 };
 
 // GLOBAL PC1.2.1 0x00B33A98 XB1.2.1 0x82AF1250 PC1.2 0x00B33A98 PC1.1 0x00AED734 PC1.0 0x00AD76B4 XB1.0 ?. Name src: OR PDB

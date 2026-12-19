@@ -739,6 +739,8 @@ TESDataHandler::~TESDataHandler()
     delete pIdleManager;
     pIdleManager = 0;
 #ifdef VIBLIVION
+    delete[] pLoadOrder;
+    pLoadOrder = 0;
     TESForm::ScopedAllFormsLock kAllFormsLock;
 #endif
     TESForm::allForms.RemoveAll();

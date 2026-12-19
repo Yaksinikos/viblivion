@@ -1027,6 +1027,8 @@ void TESRace::Copy(TESForm* apCopy)
     if (!prace)
         return;
     CopyAllComponents(apCopy);
+    if (prace->cFormEditorID)
+        SetFormEditorID(prace->cFormEditorID);
     pVoiceRace[0] = prace->GetVoiceRace(SEX_MALE);
     pVoiceRace[1] = prace->GetVoiceRace(SEX_FEMALE);
     pDefaultHair[0] = prace->pDefaultHair[0];

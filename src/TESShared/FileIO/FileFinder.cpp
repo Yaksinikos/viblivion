@@ -249,8 +249,20 @@ FileFinder::FILE_LOCATION FileFinder::LookForFile(char* apFilePath, UInt32 aiFla
 {
 #ifdef VIBLIVION
     // A mod folder file wins over the archive copy of it without waiting for the archive to be invalidated.
-    if (!(aiFlags & SKIP_CWD) && port::IsModLayerFile(apFilePath))
-        return HARDDRIVE;
+    if (!(aiFlags & SKIP_CWD))
+    {
+        if (port::IsModLayerFile(apFilePath))
+            return HARDDRIVE;
+        // Many callers pass asset paths without the Data\ prefix (e.g. "Textures\..."); check the Data-relative
+        // mod location too so mod-only loose files are not hidden by the BSA.
+        if (apFilePath && *apFilePath && _strnicmp(apFilePath, "Data\\", 5) && _strnicmp(apFilePath, "Data/", 5) && !(apFilePath[0] && apFilePath[1] == ':'))
+        {
+            char acDataPath[260];
+            snprintf(acDataPath, sizeof(acDataPath), "Data\\%s", apFilePath);
+            if (port::IsModLayerFile(acDataPath))
+                return HARDDRIVE;
+        }
+    }
 #endif
     if (!(aiFlags & SKIP_ARCHIVE) && ArchiveManager::FindFile(apFilePath, (ARCHIVE_TYPE)aiArchiveType))
         return ARCHIVE;

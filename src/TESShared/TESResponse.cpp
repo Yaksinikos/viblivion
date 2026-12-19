@@ -245,9 +245,11 @@ bool TESResponse::TestAudioFullPath(BSStringT<char>& aFullPath, const char* apDi
                 apFileName);
         return false;
     }
+    // Always set the built candidate path (retail behavior). Callers use it for subtitle timing/save even when
+    // the voice file is missing; only the return value reports whether the file exists.
+    aFullPath.Set(ptempPath, 0);
     if (!FileFinder::pFinder || !FileFinder::pFinder->Exist(ptempPath, 0, 0, 0xFFFFFFFF))
         return false;
-    aFullPath.Set(ptempPath, 0);
     return true;
 #else
     char ptempPath[260];
@@ -367,6 +369,9 @@ bool TESResponse::GetAudioFullPath(TESObjectREFR* apSpeaker, TESQuest* apQuest, 
     apPlugins[uiPluginCount++] = plastFile;
     if (pmasterFile && pmasterFile != plastFile)
         apPlugins[uiPluginCount++] = pmasterFile;
+    // Keep the first valid built candidate as a non-null fallback (retail left the last tried path). This keeps
+    // subtitle/save code safe and lets SpeakSoundFunction fall back to timing by text length when audio is missing.
+    BSStringT<char> kFallbackPath;
     for (UInt32 uiPlugin = 0; uiPlugin < uiPluginCount; uiPlugin++)
     {
         const char* pmpfileName = apPlugins[uiPlugin]->GetFilename();
@@ -376,6 +381,8 @@ bool TESResponse::GetAudioFullPath(TESObjectREFR* apSpeaker, TESQuest* apQuest, 
         {
             bool bFound = TestAudioFullPath(aFullPath, XENON_DATA_ROOT "Data\\Sound\\Voice", pmpfileName,
                 pCandidates[uiCandidate], psexName, fileName.String(), pextension);
+            if (aFullPath.m_data && aFullPath.m_data[0] && (!kFallbackPath.m_data || !kFallbackPath.m_data[0]))
+                kFallbackPath = aFullPath;
             if (VoiceDebugEnabled())
                 PortLog("voice: %s plugin \"%s\" race \"%s\" file \"%s\"\n", bFound ? "hit" : "miss", pmpfileName,
                     pCandidates[uiCandidate], fileName.String());
@@ -386,6 +393,19 @@ bool TESResponse::GetAudioFullPath(TESObjectREFR* apSpeaker, TESQuest* apQuest, 
                 return true;
             }
         }
+    }
+    if (kFallbackPath.m_data && kFallbackPath.m_data[0])
+    {
+        aFullPath = kFallbackPath;
+        if (VoiceDebugEnabled())
+            PortLog("voice: miss, fallback path \"%s\"\n", aFullPath.c_str());
+    }
+    else
+    {
+        // Last resort: never leave a null path; callers may strlen/strcpy/save it.
+        aFullPath.Set("", 0);
+        if (VoiceDebugEnabled())
+            PortLog("voice: miss, no valid fallback path\n");
     }
     return false;
 #else
