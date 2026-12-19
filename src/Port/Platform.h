@@ -3,6 +3,8 @@
 #ifndef PORT_PLATFORM_H
 #define PORT_PLATFORM_H
 
+#include "Types.h"
+
 namespace port
 {
     // Let the window thread queue events while the main loop is suspended during loading or intro movies.
@@ -11,6 +13,19 @@ namespace port
     void PumpLoadWindowEvents();
 #else
     inline void PumpLoadWindowEvents() {}
+#endif
+
+#ifndef _WIN32
+    // Reads the [Mods] Mod= lines of an INI file, each naming one mod folder: the last one overrides the
+    // earlier ones and all of them, and loose Data files, override the archive files. Call after the INI is read.
+    void SetModList(const char* apIniPath);
+    // Whether a file the game asks for exists in one of those folders.
+    bool IsModLayerFile(const char* apPath);
+    // The path of a list file beside the Oblivion.ini SetModList was given; false when there is no such file.
+    bool UserFilePath(const char* apName, char* acPath, UInt32 auiSize);
+    // One section of such a file, in line order, as a double null terminated list: the values of its apKey lines,
+    // or, with no key, its lines that are not assignments. Returns the bytes written, zero when nothing is listed.
+    UInt32 ReadUserList(const char* apSection, const char* apKey, char* acOut, UInt32 auiSize, const char* apPath);
 #endif
 }
 

@@ -4919,6 +4919,10 @@ int WINAPI WinMain(HINSTANCE hInInstance, HINSTANCE hPrevInstance, LPSTR pCmdLin
     NiTexturePalette::k_pGlobalPalette = spTexturePalette;
     g_kRegSettingCollection.ReadSettingsFromFile("Software\\Bethesda Softworks\\Oblivion");
     SettingT<INISettingCollection>::stCollection.ReadSettingsFromFile(acIniPath);
+#ifdef VIBLIVION
+    // The [Mods] section's mod folders layer over Data; set them up before the archives open and plugins are listed.
+    port::SetModList(acIniPath);
+#endif
     ReadBlendSettings();
 #if OBLIVION_VERSION < OBLIVION_1_2_0214
     FileFinder::CreateFileLoader();

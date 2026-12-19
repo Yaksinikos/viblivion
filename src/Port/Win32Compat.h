@@ -41,6 +41,9 @@ namespace port
     // Path for the host file system: backslashes to slashes, each component matched case-insensitively
     // against what exists (an index of Data is built at startup). Returns a thread-local buffer.
     const char* ResolvePathTemp(const char* apPath);
+// As ResolvePathTemp, but a mod folder holding the file answers instead of the Data folder. Only for reads:
+// a mod folder never takes the game's own files, so anything that writes keeps ResolvePathTemp.
+    const char* ResolveReadPathTemp(const char* apPath);
     // As above into the caller's buffer; false if it does not fit.
     bool ResolvePath(const char* apPath, char* apOut, size_t auiSize);
     int MakeDirectory(const char* apPath);
