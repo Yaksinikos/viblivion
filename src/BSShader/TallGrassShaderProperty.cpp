@@ -1,5 +1,8 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/tallgrassshaderproperty.cpp).
 #include <assert.h>
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "BSShader/BSShaderProperty.h"
 #include "BSShader/TallGrassGroup.h"
 #include "BSShader/DistantLODGroup.h"
@@ -765,6 +768,9 @@ UInt32 g_uiGrassGeometryCount;
 // FUNCTION PC1.2.1 0x007C4B50 XB1.2.1 0x826D69F8 PC1.2 0x007D3570 PC1.1 0x00863770 PC1.0 0x00863640 XB1.0 ?.
 UInt16 TallGrassShaderProperty::GetGrassGroup(const TallGrassShaderProperty::GrassParam* apGrassParam, UInt32 aiCellX, UInt32 aiCellY, TallGrassGroup** apGrassGroup, NiNode* apGrassNode)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GRASS_WATER);   // the render thread reads the grass groups this changes
+#endif
     *apGrassGroup = 0;
     TallGrassShaderProperty::CachedGeometry* pGeometry = TallGrassShaderProperty::GetCachedGeometry(apGrassParam);
     if (!pGeometry)
@@ -911,6 +917,9 @@ bool TallGrassShaderProperty::ContainsChunk(UInt32 aiGrassID, long alTerrainChun
 // FUNCTION PC1.2.1 0x007C4CE0 XB1.2.1 0x826D6C60 PC1.2 0x007D3700 PC1.1 0x008634E0 PC1.0 0x008633B0 XB1.0 ?.
 void TallGrassShaderProperty::RemoveAllGrass()
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GRASS_WATER);   // the render thread reads the grass groups this changes
+#endif
     NiTMapIterator kiter = g_kCachedGrassMap.GetFirstPos();
     TallGrassShaderProperty::CachedGrass* pcgrass = 0;
     unsigned long ikey = 0;
@@ -961,6 +970,9 @@ void TallGrassShaderProperty::ClearStaticMaps()
 // FUNCTION PC1.2.1 0x007C3980 XB1.2.1 0x826D5C98 PC1.2 0x007D23A0 PC1.1 0x00863200 PC1.0 0x008630D0 XB1.0 ?.
 void TallGrassShaderProperty::RemoveFromTerrainChunk(long alTerrainChunkSeed)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GRASS_WATER);   // the render thread reads the grass groups this changes
+#endif
     NiTMapIterator pPos = g_kCachedGrassMap.GetFirstPos();
     TallGrassShaderProperty::CachedGrass* pEntry = 0;
     unsigned long uiKey;

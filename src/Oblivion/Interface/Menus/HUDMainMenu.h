@@ -58,6 +58,9 @@ protected:
 // CLASS HUDMainMenu. Name src: EXE
 class HUDMainMenu : public Menu
 {
+#ifdef VIBLIVION
+    friend void HUDApplyIconPending();   // RenderThreadSync: applies the effect icon times held while the render thread drew
+#endif
 public:
     // Region name shown in the HUD message area.
     // Type location src: inferred.

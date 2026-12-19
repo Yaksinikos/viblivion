@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/TES.cpp).
 #include <assert.h>
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "BSHavok/bhkBlendController.h"
 #include "BSHavok/bhkCharacterController.h"
 #include "BSHavok/bhkCharacterListener.h"
@@ -99,6 +102,19 @@
 #include "Gamebryo2.0/CORELIBS/NiMain/NiZBufferProperty.h"
 #include "Gamebryo2.0/CORELIBS/NiMain/NiMatrix3.h"
 #include "Gamebryo2.0/CORELIBS/NiMain/Win32/NiProcessor.h"
+#ifdef VIBLIVION
+#include "BSShared/BSParentVelocityModifier.h"
+#include "Gamebryo2.0/CORELIBS/NiMain/NiBillboardNode.h"
+#include "Gamebryo2.0/CORELIBS/NiMain/NiParticleMeshes.h"
+#include "Gamebryo2.0/CORELIBS/NiMain/NiSwitchNode.h"
+#include "Gamebryo2.0/CORELIBS/NiParticle/NiMeshParticleSystem.h"
+#include "Gamebryo2.0/CORELIBS/NiParticle/NiParticleSystem.h"
+#include "Gamebryo2.0/CORELIBS/NiParticle/NiPSysAirFieldModifier.h"
+#include "Gamebryo2.0/CORELIBS/NiParticle/NiPSysData.h"
+#include "Gamebryo2.0/CORELIBS/NiParticle/NiPSysTurbulenceFieldModifier.h"
+#include "Gamebryo2.0/CORELIBS/NiParticle/NiPSysUpdateCtlr.h"
+#include "TESShared/FaceGen/BSFaceGenNiNode.h"
+#endif
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiFile.h"
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiStaticDataManager.h"
 #include "Havok/sdk/include/common/hkvisualize/type/hkColor.h"
@@ -1882,6 +1898,486 @@ TESLandTexture* TES::GetLandTexture(const NiPoint3& aCoord)
 
 // GLOBAL PC1.2.1 0x00B33A30 XB1.2.1 0x82AF1240 PC1.2 0x00B33A30 PC1.1 0x00AED360 PC1.0 0x00AD7308 XB1.0 ?. Name src: OR PDB
 float fCellAppTime;
+#ifdef VIBLIVION
+// Keep fCellAppTime below 16,384 s (float32 ULP <= 0.98 ms) by rebasing into [512, 4608) s (ULP <= 0.49 ms, while
+// staying > 300 s so LoadControllerManager's 300 s particle pre-warm window never clips at 0) and accumulating
+// sub-ULP high-FPS frame deltas in double.
+static const float kCellAppTimeRebaseThreshold = 16384.0f;
+static const float kCellAppTimeRebaseBase = 512.0f;
+static const float kCellAppTimeRebasePeriod = 4096.0f;
+static double s_dCellAppTimeRemainder = 0.0;
+static float s_fPrevCellAppTime = 0.0f;
+static float s_fPreRevertCellAppTime = 0.0f;
+
+static inline bool IsShiftableCellTimestamp(float afVal)
+{
+    return _finite(afVal) && afVal != -NI_INFINITY && afVal != NI_INFINITY;
+}
+
+static inline float NormalizeCellAppTimeValue(float afTime)
+{
+    if (!_finite(afTime) || afTime < 0.0f)
+        return kCellAppTimeRebaseBase;
+    if (afTime >= kCellAppTimeRebaseThreshold)
+    {
+        float fMod = fmodf(afTime, kCellAppTimeRebasePeriod);
+        if (!_finite(fMod) || fMod < 0.0f)
+            fMod = 0.0f;
+        return kCellAppTimeRebaseBase + fMod;
+    }
+    return afTime;
+}
+
+float BSNormalizeRebasedAppTime(float afTime)
+{
+    return NormalizeCellAppTimeValue(afTime);
+}
+
+namespace
+{
+    struct NiTimeControllerRebase : NiTimeController
+    {
+        static void Shift(NiTimeController* apCtlr, double adShift)
+        {
+            float& rfStart = apCtlr->*(&NiTimeControllerRebase::m_fStartTime);
+            float& rfLast = apCtlr->*(&NiTimeControllerRebase::m_fLastTime);
+            float& rfWeighted = apCtlr->*(&NiTimeControllerRebase::m_fWeightedLastTime);
+            if (IsShiftableCellTimestamp(rfStart))
+                rfStart = (float)((double)rfStart + adShift);
+            if (IsShiftableCellTimestamp(rfLast))
+                rfLast = (float)((double)rfLast + adShift);
+            if (IsShiftableCellTimestamp(rfWeighted) && fabs((double)rfWeighted) >= 4096.0)
+            {
+                float fLo = apCtlr->GetBeginKeyTime();
+                float fHi = apCtlr->GetEndKeyTime();
+                if (IsShiftableCellTimestamp(fLo) && IsShiftableCellTimestamp(fHi) && fHi > fLo)
+                {
+                    double dSpan = (double)fHi - (double)fLo;
+                    NiTimeController::CycleType eCycle = apCtlr->GetCycleType();
+                    double dWrap = (eCycle == NiTimeController::LOOP) ? dSpan :
+                        ((eCycle == NiTimeController::REVERSE) ? (2.0 * dSpan) : 0.0);
+                    if (dWrap > 0.0)
+                    {
+                        double dCycles = floor((double)rfWeighted / dWrap);
+                        rfWeighted = (float)((double)rfWeighted - dCycles * dWrap);
+                    }
+                }
+            }
+        }
+
+        // NiPSysUpdateCtlr steps NiParticleSystem in its unbounded CLAMP m_fScaledTime (m_fWeightedLastTime + m_fPhase)
+        // domain rather than raw fCellAppTime. Rebase that scaled timeline and return the matching particle delta.
+        static bool RebasePSysUpdateCtlr(NiTimeController* apChain, double& ardPSysShift)
+        {
+            for (NiTimeController* pkCtlr = apChain; pkCtlr; pkCtlr = pkCtlr->GetNext())
+            {
+                if (!NiIsKindOf(NiPSysUpdateCtlr, pkCtlr))
+                    continue;
+                ardPSysShift = 0.0;
+                float& rfWeighted = pkCtlr->*(&NiTimeControllerRebase::m_fWeightedLastTime);
+                float& rfScaled = pkCtlr->*(&NiTimeControllerRebase::m_fScaledTime);
+                if (IsShiftableCellTimestamp(rfWeighted) &&
+                    (rfWeighted < 0.0f || rfWeighted >= kCellAppTimeRebaseThreshold))
+                {
+                    float fMod = fmodf(rfWeighted, kCellAppTimeRebasePeriod);
+                    if (!_finite(fMod) || fMod < 0.0f)
+                        fMod = 0.0f;
+                    double dNewWeighted = (double)kCellAppTimeRebaseBase + (double)fMod;
+                    ardPSysShift = dNewWeighted - (double)rfWeighted;
+                    rfWeighted = (float)dNewWeighted;
+                    if (IsShiftableCellTimestamp(rfScaled))
+                        rfScaled = (float)((double)rfScaled + ardPSysShift);
+                }
+                return true;
+            }
+            return false;
+        }
+    };
+
+    struct NiControllerSequenceRebase : NiControllerSequence
+    {
+        static void Shift(NiControllerSequence* apSeq, float afOldTime, float afNewTime, double adShift)
+        {
+            if (!apSeq || apSeq->GetState() == NiControllerSequence::INACTIVE)
+                return;
+            float& rfStart = apSeq->*(&NiControllerSequenceRebase::m_fStartTime);
+            float& rfEnd = apSeq->*(&NiControllerSequenceRebase::m_fEndTime);
+            float& rfOffset = apSeq->*(&NiControllerSequenceRebase::m_fOffset);
+            float& rfLast = apSeq->*(&NiControllerSequenceRebase::m_fLastTime);
+            float& rfWeighted = apSeq->*(&NiControllerSequenceRebase::m_fWeightedLastTime);
+            NiControllerSequence* pkPartner = apSeq->*(&NiControllerSequenceRebase::m_pkPartnerSequence);
+            if (IsShiftableCellTimestamp(rfStart))
+            {
+                rfStart = (float)((double)rfStart + adShift);
+                if (IsShiftableCellTimestamp(rfEnd))
+                    rfEnd = (float)((double)rfEnd + adShift);
+            }
+            if (IsShiftableCellTimestamp(rfOffset))
+            {
+                double dRel = (double)rfOffset + (double)afOldTime;
+                double dSpan = (double)apSeq->GetEndKeyTime() - (double)apSeq->GetBeginKeyTime();
+                float fFreq = apSeq->GetFrequency();
+                if (apSeq->GetCycleType() == NiTimeController::LOOP && !pkPartner && fFreq > 0.0f && dSpan > 0.0)
+                {
+                    double dPeriod = dSpan / (double)fFreq;
+                    double dMinKeep = 300.0;
+                    if (2.0 * dPeriod > dMinKeep)
+                        dMinKeep = 2.0 * dPeriod;
+                    if (dPeriod > 0.0 && dRel > dMinKeep + dPeriod)
+                    {
+                        double dCycles = floor((dRel - dMinKeep) / dPeriod);
+                        dRel -= dCycles * dPeriod;
+                        if (IsShiftableCellTimestamp(rfLast))
+                            rfLast = (float)((double)rfLast - dCycles * dPeriod);
+                        if (IsShiftableCellTimestamp(rfWeighted))
+                            rfWeighted = (float)((double)rfWeighted - dCycles * dSpan);
+                    }
+                }
+                rfOffset = (float)(dRel - (double)afNewTime);
+            }
+        }
+    };
+
+    struct NiPSysAirFieldRebase : NiPSysAirFieldModifier
+    {
+        static void Shift(NiPSysAirFieldModifier* apMod, double adShift)
+        {
+            float& rfLast = apMod->*(&NiPSysAirFieldRebase::m_fLastUpdateTime);
+            if (IsShiftableCellTimestamp(rfLast))
+                rfLast = (float)((double)rfLast + adShift);
+        }
+    };
+
+    struct NiPSysTurbulenceRebase : NiPSysTurbulenceFieldModifier
+    {
+        static void Shift(NiPSysTurbulenceFieldModifier* apMod, double adShift)
+        {
+            float& rfLast = apMod->*(&NiPSysTurbulenceRebase::m_fLastUpdateTime);
+            if (IsShiftableCellTimestamp(rfLast))
+                rfLast = (float)((double)rfLast + adShift);
+        }
+    };
+
+    struct NiParticleSystemRebase : NiParticleSystem
+    {
+        static void Shift(NiParticleSystem* apPSys, double adShift)
+        {
+            float& rfLast = apPSys->*(&NiParticleSystemRebase::m_fLastTime);
+            if (IsShiftableCellTimestamp(rfLast))
+                rfLast = (float)((double)rfLast + adShift);
+            NiPSysData* pkData = NiDynamicCast(NiPSysData, apPSys->GetModelData());
+            if (pkData)
+            {
+                NiParticleInfo* pkInfo = pkData->GetParticleInfo();
+                unsigned short usCount = pkData->GetNumParticles();
+                if (pkInfo)
+                {
+                    for (unsigned short i = 0; i < usCount; i++)
+                    {
+                        if (IsShiftableCellTimestamp(pkInfo[i].m_fLastUpdate))
+                            pkInfo[i].m_fLastUpdate = (float)((double)pkInfo[i].m_fLastUpdate + adShift);
+                    }
+                }
+            }
+            NiPSysModifierList& rkMods = apPSys->*(&NiParticleSystemRebase::m_kModifierList);
+            NiTListIterator kIter = rkMods.GetHeadPos();
+            while (kIter)
+            {
+                NiPSysModifier* pkMod = rkMods.GetNext(kIter);
+                if (!pkMod)
+                    continue;
+                if (NiIsKindOf(BSParentVelocityModifier, pkMod))
+                {
+                    BSParentVelocityModifier* pkVel = (BSParentVelocityModifier*)pkMod;
+                    if (IsShiftableCellTimestamp(pkVel->fTimeLast))
+                        pkVel->fTimeLast = (float)((double)pkVel->fTimeLast + adShift);
+                }
+                else if (NiIsKindOf(NiPSysAirFieldModifier, pkMod))
+                {
+                    NiPSysAirFieldRebase::Shift((NiPSysAirFieldModifier*)pkMod, adShift);
+                }
+                else if (NiIsKindOf(NiPSysTurbulenceFieldModifier, pkMod))
+                {
+                    NiPSysTurbulenceRebase::Shift((NiPSysTurbulenceFieldModifier*)pkMod, adShift);
+                }
+            }
+        }
+    };
+
+    struct NiMeshParticleSystemRebase : NiMeshParticleSystem
+    {
+        static void Shift(NiMeshParticleSystem* apPSys, double adShift)
+        {
+            float& rfTime = apPSys->*(&NiMeshParticleSystemRebase::m_fTime);
+            if (IsShiftableCellTimestamp(rfTime))
+                rfTime = (float)((double)rfTime + adShift);
+        }
+    };
+
+    struct NiParticleMeshesRebase : NiParticleMeshes
+    {
+        static void Shift(NiParticleMeshes* apMeshes, double adShift)
+        {
+            float& rfTime = apMeshes->*(&NiParticleMeshesRebase::m_fTime);
+            if (IsShiftableCellTimestamp(rfTime))
+                rfTime = (float)((double)rfTime + adShift);
+        }
+    };
+
+    struct NiSwitchNodeRebase : NiSwitchNode
+    {
+        static void Shift(NiSwitchNode* apNode, double adShift)
+        {
+            float& rfSaved = apNode->*(&NiSwitchNodeRebase::m_fSavedTime);
+            if (IsShiftableCellTimestamp(rfSaved))
+                rfSaved = (float)((double)rfSaved + adShift);
+        }
+    };
+
+    struct NiBillboardNodeRebase : NiBillboardNode
+    {
+        static void Shift(NiBillboardNode* apNode, double adShift)
+        {
+            float& rfSaved = apNode->*(&NiBillboardNodeRebase::m_fSavedTime);
+            if (IsShiftableCellTimestamp(rfSaved))
+                rfSaved = (float)((double)rfSaved + adShift);
+        }
+    };
+
+#if OBLIVION_VERSION >= OBLIVION_1_2_0214
+    struct BSTreeNodeRebase : BSTreeNode
+    {
+        static void Shift(BSTreeNode* apTree, double adShift)
+        {
+            float& rfNext = apTree->*(&BSTreeNodeRebase::fNextCollisionCheck);
+            if (rfNext != 0.0f && IsShiftableCellTimestamp(rfNext))
+            {
+                float fShifted = (float)((double)rfNext + adShift);
+                rfNext = (fShifted > 0.0f) ? fShifted : 0.0f;
+            }
+        }
+    };
+#endif
+
+    struct BSTempNodeManagerRebase : BSTempNodeManager
+    {
+        static void Shift(BSTempNodeManager* apMgr, double adShift)
+        {
+            float& rfPrev = apMgr->*(&BSTempNodeManagerRebase::fPrevTime);
+            if (rfPrev != 0.0f && IsShiftableCellTimestamp(rfPrev))
+            {
+                float fShifted = (float)((double)rfPrev + adShift);
+                rfPrev = (fShifted > 0.0f) ? fShifted : 0.0001f;
+            }
+        }
+    };
+
+    struct BSFaceGenNiNodeRebase : BSFaceGenNiNode
+    {
+        static void Shift(BSFaceGenNiNode* apNode, double adShift)
+        {
+            float& rfLast = apNode->*(&BSFaceGenNiNodeRebase::fLastTime);
+            if (rfLast > 0.0f && IsShiftableCellTimestamp(rfLast))
+                rfLast = (float)((double)rfLast + adShift);
+        }
+    };
+
+    static void ShiftControllerChain(NiTimeController* apCtlr, float afOldTime, float afNewTime, double adShift, NiControllerManager* apTrackMgr = 0, bool* apbSawMgr = 0)
+    {
+        for (NiTimeController* pkCtlr = apCtlr; pkCtlr; pkCtlr = pkCtlr->GetNext())
+        {
+            if (apbSawMgr && pkCtlr == apTrackMgr)
+                *apbSawMgr = true;
+            NiTimeControllerRebase::Shift(pkCtlr, adShift);
+            if (NiIsKindOf(NiControllerManager, pkCtlr))
+            {
+                NiControllerManager* pkMgr = (NiControllerManager*)pkCtlr;
+                UInt32 uiCount = pkMgr->GetSequenceCount();
+                for (UInt32 ui = 0; ui < uiCount; ui++)
+                    NiControllerSequenceRebase::Shift(pkMgr->GetSequenceAt(ui), afOldTime, afNewTime, adShift);
+            }
+        }
+    }
+
+    // The 3D root of an actor other than apOwner: a rider under its horse, which its own Animation rebases.
+    static bool IsOtherActorRoot(NiAVObject* apObj, TESObjectREFR* apOwner)
+    {
+        for (UInt16 i = 0; i < apObj->GetExtraDataSize(); i++)
+        {
+            if (NiIsKindOf(TESObjectExtraData, apObj->GetExtraDataAt(i)))
+            {
+                TESObjectREFR* pRef = TESObjectREFR::FindReferenceFor3D(apObj);
+                return pRef && pRef != apOwner && pRef->IsActor();
+            }
+        }
+        return false;
+    }
+
+    static void ShiftSceneSubtreeTime(NiAVObject* apObj, float afOldTime, float afNewTime, double adShift, NiControllerManager* apTrackMgr = 0, bool* apbSawMgr = 0, TESObjectREFR* apOwner = 0)
+    {
+        if (!apObj)
+            return;
+        ShiftControllerChain(apObj->GetControllers(), afOldTime, afNewTime, adShift, apTrackMgr, apbSawMgr);
+        NiTListIterator kPropPos = apObj->GetPropertyList().GetHeadPos();
+        while (kPropPos)
+        {
+            NiProperty* pkProp = apObj->GetPropertyList().GetNext(kPropPos);
+            if (pkProp)
+                ShiftControllerChain(pkProp->GetControllers(), afOldTime, afNewTime, adShift, apTrackMgr, apbSawMgr);
+        }
+        if (NiIsKindOf(NiParticleSystem, apObj))
+        {
+            double dPSysShift = adShift;
+            if (NiTimeControllerRebase::RebasePSysUpdateCtlr(apObj->GetControllers(), dPSysShift))
+            {
+                if (dPSysShift != 0.0)
+                {
+                    NiParticleSystemRebase::Shift((NiParticleSystem*)apObj, dPSysShift);
+                    if (NiIsKindOf(NiMeshParticleSystem, apObj))
+                        NiMeshParticleSystemRebase::Shift((NiMeshParticleSystem*)apObj, dPSysShift);
+                }
+            }
+            else
+            {
+                NiParticleSystemRebase::Shift((NiParticleSystem*)apObj, adShift);
+                if (NiIsKindOf(NiMeshParticleSystem, apObj))
+                    NiMeshParticleSystemRebase::Shift((NiMeshParticleSystem*)apObj, adShift);
+            }
+        }
+        else if (NiIsKindOf(NiParticleMeshes, apObj))
+        {
+            NiParticleMeshesRebase::Shift((NiParticleMeshes*)apObj, adShift);
+        }
+        if (NiIsKindOf(NiNode, apObj))
+        {
+            if (NiIsKindOf(BSFaceGenNiNode, apObj))
+                BSFaceGenNiNodeRebase::Shift((BSFaceGenNiNode*)apObj, adShift);
+            else if (NiIsKindOf(NiSwitchNode, apObj))
+                NiSwitchNodeRebase::Shift((NiSwitchNode*)apObj, adShift);
+            else if (NiIsKindOf(NiBillboardNode, apObj))
+                NiBillboardNodeRebase::Shift((NiBillboardNode*)apObj, adShift);
+#if OBLIVION_VERSION >= OBLIVION_1_2_0214
+            else if (NiIsKindOf(BSTreeNode, apObj))
+                BSTreeNodeRebase::Shift((BSTreeNode*)apObj, adShift);
+#endif
+            NiNode* pkNode = (NiNode*)apObj;
+            UInt32 uiChildren = pkNode->GetArrayCount();
+            for (UInt32 i = 0; i < uiChildren; i++)
+            {
+                NiAVObject* pkChild = pkNode->GetAt(i);
+                if (pkChild && !(apOwner && IsOtherActorRoot(pkChild, apOwner)))
+                    ShiftSceneSubtreeTime(pkChild, afOldTime, afNewTime, adShift, apTrackMgr, apbSawMgr, apOwner);
+            }
+        }
+    }
+
+    struct TESCellTimeRebase : TES
+    {
+        static void AddUniqueCell(TESObjectCELL* apCell, TESObjectCELL** appCells, UInt32& aruiCount, UInt32 auiCap)
+        {
+            if (!apCell || aruiCount >= auiCap)
+                return;
+            for (UInt32 i = 0; i < aruiCount; i++)
+            {
+                if (appCells[i] == apCell)
+                    return;
+            }
+            appCells[aruiCount++] = apCell;
+        }
+
+        static void RebaseLoadedCells(TES* apTES, float afOldTime, float afNewTime)
+        {
+            if (!apTES || !_finite(afOldTime) || !_finite(afNewTime) || afOldTime == afNewTime)
+                return;
+            if (NiParallelUpdateTaskManager::Get() && NiParallelUpdateTaskManager::Get()->IsActive())
+            {
+                NiParallelUpdateTaskManager::EndUpdate_AddSignalRenderSemaTask();
+                NiParallelUpdateTaskManager::BeginUpdate_WaitRenderSema();
+            }
+            double dShift = (double)afNewTime - (double)afOldTime;
+            TESObjectCELL* apVisited[512];
+            UInt32 uiVisited = 0;
+            AddUniqueCell(apTES->*(&TESCellTimeRebase::pInteriorCell), apVisited, uiVisited, 512);
+            TESObjectCELL** ppIntBuf = apTES->*(&TESCellTimeRebase::pInteriorBuffer);
+            if (ppIntBuf)
+            {
+                UInt32 uiIntCap = iInteriorBufferSize.UInt();
+                for (UInt32 i = 0; i < uiIntCap; i++)
+                    AddUniqueCell(ppIntBuf[i], apVisited, uiVisited, 512);
+            }
+            GridCellArray* pkGrid = apTES->*(&TESCellTimeRebase::pGridCellA);
+            if (pkGrid)
+            {
+                UInt32 uiDim = pkGrid->GetDimension();
+                for (UInt32 x = 0; x < uiDim; x++)
+                {
+                    for (UInt32 y = 0; y < uiDim; y++)
+                    {
+                        GridCell* pkSlot = pkGrid->Get(x, y);
+                        if (pkSlot)
+                            AddUniqueCell(pkSlot->pCell, apVisited, uiVisited, 512);
+                    }
+                }
+            }
+            TESObjectCELL** ppExtBuf = apTES->*(&TESCellTimeRebase::pExteriorBuffer);
+            if (ppExtBuf)
+            {
+                UInt32 uiExtCap = iExteriorBufferSize.UInt();
+                for (UInt32 i = 0; i < uiExtCap; i++)
+                    AddUniqueCell(ppExtBuf[i], apVisited, uiVisited, 512);
+            }
+            for (UInt32 c = 0; c < uiVisited; c++)
+            {
+                for (SInt32 q = 0; q < 4; q++)
+                {
+                    NiNode* pkActiveQuad = apVisited[c]->QuadNodeChild(q, TESObjectCELL::QNC_ACTIVE);
+                    if (pkActiveQuad)
+                        ShiftSceneSubtreeTime(pkActiveQuad, afOldTime, afNewTime, dShift);
+                }
+            }
+            NiNode* pkTempMgr = apTES->*(&TESCellTimeRebase::pTempNodeManager);
+            if (pkTempMgr)
+            {
+                if (NiIsKindOf(BSTempNodeManager, pkTempMgr))
+                    BSTempNodeManagerRebase::Shift((BSTempNodeManager*)pkTempMgr, dShift);
+                ShiftSceneSubtreeTime(pkTempMgr, afOldTime, afNewTime, dShift);
+            }
+            BSSimpleList<TES::ParticleObjectCache*>* pkCacheList = &(apTES->*(&TESCellTimeRebase::TempParticlesCache));
+            for (; pkCacheList && !pkCacheList->IsEmpty(); pkCacheList = pkCacheList->m_pkNext)
+            {
+                TES::ParticleObjectCache* pkCache = pkCacheList->m_item;
+                if (pkCache && pkCache->pspClones)
+                {
+                    for (SInt32 i = 0; i < 5; i++)
+                    {
+                        NiAVObject* pkClone = pkCache->pspClones[i];
+                        if (pkClone && pkClone->GetRefCount() == 1)
+                            ShiftSceneSubtreeTime(pkClone, afOldTime, afNewTime, dShift);
+                    }
+                }
+            }
+        }
+    };
+}
+
+void BSShiftSceneSubtreeAppTime(NiAVObject* apObj, float afOldTime, float afNewTime, NiControllerManager* apExtraMgr)
+{
+    if (!_finite(afOldTime) || !_finite(afNewTime) || afOldTime == afNewTime)
+        return;
+    double dShift = (double)afNewTime - (double)afOldTime;
+    bool bSawMgr = false;
+    if (apObj)
+        ShiftSceneSubtreeTime(apObj, afOldTime, afNewTime, dShift, apExtraMgr, &bSawMgr,
+                              TESObjectREFR::FindReferenceFor3D(apObj));
+    if (apExtraMgr && !bSawMgr)
+    {
+        NiTimeControllerRebase::Shift(apExtraMgr, dShift);
+        UInt32 uiCount = apExtraMgr->GetSequenceCount();
+        for (UInt32 ui = 0; ui < uiCount; ui++)
+            NiControllerSequenceRebase::Shift(apExtraMgr->GetSequenceAt(ui), afOldTime, afNewTime, dShift);
+    }
+}
+#endif
 
 // Detaches the grids and frees the canopy shadow.
 // Name src: OR PDB.
@@ -2064,7 +2560,14 @@ void TES::Revert()
     ClearDeadCountList();
     iSaveGridX = 0x7FFFFFFF;
     iSaveGridY = 0x7FFFFFFF;
+#ifdef VIBLIVION
+    s_fPreRevertCellAppTime = fCellAppTime;
+#endif
     fCellAppTime = 0.0f;
+#ifdef VIBLIVION
+    s_dCellAppTimeRemainder = 0.0;
+    s_fPrevCellAppTime = 0.0f;
+#endif
     SetDeviceThreadMode(3);
     ClearAllCells(true, false);
     CleanUpUnusedTextures(false);
@@ -2385,6 +2888,14 @@ void TES::LoadGame()
     }
     if (pSaveLoadGame->GetCurrentVersion() >= 0x32)
         pSaveLoadGame->LoadGameData(&fCellAppTime, 4);
+#ifdef VIBLIVION
+    fCellAppTime = NormalizeCellAppTimeValue(fCellAppTime);
+    if (_finite(s_fPreRevertCellAppTime) && s_fPreRevertCellAppTime > 0.0f && fCellAppTime != s_fPreRevertCellAppTime)
+        TESCellTimeRebase::RebaseLoadedCells(this, s_fPreRevertCellAppTime, fCellAppTime);
+    s_fPreRevertCellAppTime = 0.0f;
+    s_dCellAppTimeRemainder = 0.0;
+    s_fPrevCellAppTime = fCellAppTime;
+#endif
     LOAD_BLOCK_END(OBLIVION_SRC_LINE(0x16E4, 0x169F, 0x168B), "..\\TES Shared\\TES.cpp");
 }
 
@@ -2559,6 +3070,9 @@ void TES::CleanUpUnusedTextures(bool abWaitForCompletion)
 {
     if (!Renderer::QCanResume())
         return;
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);   // before the palette lock (the render thread can purge under it): this clears the pass stages it binds
+#endif
     SetDeviceThreadMode(3);
     spTexturePalette->Lock();
     BSTreeManager::ClearModelCache(1);
@@ -4225,7 +4739,32 @@ void TES::UpdateCellAnimations(float afTime)
         BSWindModifier::SetWind(fwindSpeed, fwindAngle);
         bhkWindListener::SetWind(fwindSpeed, fwindAngle);
     }
+#ifdef VIBLIVION
+    if (fCellAppTime != s_fPrevCellAppTime)
+        s_dCellAppTimeRemainder = 0.0;
+    if (!_finite(fCellAppTime) || fCellAppTime < 0.0f || fCellAppTime >= kCellAppTimeRebaseThreshold)
+    {
+        float fOldCellTime = fCellAppTime;
+        float fRebasedCellTime = NormalizeCellAppTimeValue(fOldCellTime);
+        if (_finite(fOldCellTime) && fOldCellTime > 0.0f)
+            TESCellTimeRebase::RebaseLoadedCells(this, fOldCellTime, fRebasedCellTime);
+        fCellAppTime = fRebasedCellTime;
+    }
+    if (_finite(afTime) && afTime > 0.0f)
+    {
+        double dTargetDelta = (double)afTime + s_dCellAppTimeRemainder;
+        float fPrevCellTime = fCellAppTime;
+        float fNextCellTime = (float)((double)fPrevCellTime + dTargetDelta);
+        if (_finite(fNextCellTime))
+        {
+            s_dCellAppTimeRemainder = dTargetDelta - ((double)fNextCellTime - (double)fPrevCellTime);
+            fCellAppTime = fNextCellTime;
+        }
+    }
+    s_fPrevCellAppTime = fCellAppTime;
+#else
     fCellAppTime += afTime;
+#endif
     if (pcell)
         pcell->UpdateManagedNodes(fCellAppTime);
     else

@@ -130,6 +130,17 @@ protected:
     NiD3DRSEntry* m_pkSavedRenderStates; // 10. Name src: Gamebryo 1.2.2.6
 #ifdef VIBLIVION
     UInt32 m_uiTes4Stamp = 0;   // renewed on every change to the group
+    // State -> entry index over both lists, open addressing, built on the first find after a list change.
+    // Shaders write states into their pass groups on every draw, and each write searched both lists.
+    enum { kFindSlots = 32, kFindMax = 24 };
+    UInt32 m_auiFindState[kFindSlots];   // state + 1; 0 is empty
+    NiD3DRSEntry* m_apFindEntry[kFindSlots];
+    UInt32 m_uiFindSaved = 0;   // slot bits: the entry is in the saved list
+    bool m_bFindValid = false;
+    bool m_bFindLinear = false;   // more entries than the index holds
+    void FindBuild();
+    NiD3DRSEntry* FindLinear(UInt32 uiState, bool& bInSaveList);
+    void FindInvalidate() { m_bFindValid = false; }
 #endif
 
 public:
@@ -151,6 +162,9 @@ inline void NiD3DRenderStateGroup::InsertRSEntryIntoNoSaveList(NiD3DRSEntry* ent
     entry->SetPrev(0);
     m_pkRenderStates = entry;
     m_uiStateCount++;
+#ifdef VIBLIVION
+    FindInvalidate();
+#endif
 }
 
 #endif

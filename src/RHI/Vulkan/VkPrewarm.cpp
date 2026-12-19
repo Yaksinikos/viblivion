@@ -18,7 +18,7 @@ namespace vk
 namespace
 {
 const char kManifestMagic[4] = {'V', 'K', 'P', 'M'};
-const uint32_t kManifestVersion = 1;
+const uint32_t kManifestVersion = 2;  // 2: PipelineKey::noClip
 const size_t kMaxManifestRecords = 16384;
 size_t s_uiManifestLoaded, s_uiManifestSaved;
 
@@ -143,11 +143,28 @@ VkShaderModule VulkanDevice::ResolveFF(bool bPixel, const uint8_t* pKey)
         auto it = m_kFFShaders.find(h);
         if (it != m_kFFShaders.end())
         {
+            if (kNew.moduleNoClip)
+            {
+                {
+                    std::lock_guard<std::mutex> kMapLock(m_kModuleMapMutex);
+                    m_kNoClipOf.erase(kNew.module);
+                    m_kNoClipSrc.erase(kNew.moduleNoClip);
+                    m_kNoClipSerial.erase(kNew.moduleNoClip);
+                }
+                vkDestroyShaderModule(m_hDevice, kNew.moduleNoClip, 0);
+            }
+            if (bPixel)
+            {
+                std::lock_guard<std::mutex> kMapLock(m_kModuleMapMutex);
+                m_kPsInMask.erase(kNew.module);
+            }
             vkDestroyShaderModule(m_hDevice, kNew.module, 0);
             return it->second.module;
         }
         ShaderModule& m = m_kFFShaders[h];
         m.module = kNew.module;
+        m.moduleNoClip = kNew.moduleNoClip;
+        m.psInMask = kNew.psInMask;
         m.info = kNew.info;
         m.hash = kNew.hash;
         m.ff = 1;
@@ -271,6 +288,16 @@ void VulkanDevice::PrewarmMain()
             {
                 PipelineKey k = r.key;
                 k.vs = hVS;
+                if (k.noClip)
+                    k.vs = NoClipOf(hVS);
+                if (k.noClip == 2 && k.vs)
+                {
+                    k.vs = TrimmedOf(k.vs, PsInMaskOf(hPS));
+                    if (k.vs == NoClipOf(hVS))
+                        k.noClip = 1;
+                }
+                if (!k.vs)
+                    continue;   // the variant failed to build: the draw path makes the plain one
                 k.ps = hPS;
                 kReady.push_back(k);
                 kReadyOwners.emplace_back(std::move(kVSOwner), std::move(kPSOwner));

@@ -1346,15 +1346,18 @@ void* _aligned_realloc(void* p, size_t size, size_t alignment)
 
 // ---------------------------------------------------------------------------------------------------------------
 // Process and UI
+void ExitTrace(const char* apText);
 #ifdef __SWITCH__
 void ExitProcess(UINT uExitCode)
 {
+    ExitTrace("ExitProcess");
     port::nx::GpuClockRestore();
     port::nx::ProfilerFinish();
     exit((int)uExitCode);
 }
 BOOL TerminateProcess(HANDLE, UINT uExitCode)
 {
+    ExitTrace("TerminateProcess");
     port::nx::GpuClockRestore();
     port::nx::ProfilerFinish();
     _exit((int)uExitCode);

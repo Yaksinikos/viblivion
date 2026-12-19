@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/Sky/Sun.cpp).
 #include "BSShader/BSShaderAccumulator.h"
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#endif
 #include "BSShader/BSShaderManager.h"
 #include "BSShader/BSShaderProperty.h"
 #include "BSShader/SkyShaderProperty.h"
@@ -145,6 +148,9 @@ void Sun::CalculateSunGlare(UInt32 aiTestNumber)
         if (apAccumulator)
         {
             NiAVObject* pObject = this->spSunBase;
+#ifdef VIBLIVION
+            WorldSnap::Live kLive;  // the test draws the shrunk sun, not the one the scene registered
+#endif
             pObject->m_kWorld.m_fScale /= 25.0f;
             apAccumulator->DoSunOcclusionQueury((NiGeometry*)pObject, aiTestNumber);
             pObject->m_kWorld.m_fScale *= 25.0f;

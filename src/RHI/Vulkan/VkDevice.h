@@ -10,6 +10,7 @@
 #pragma once
 
 #include "RHI/Vulkan/VkCommon.h"
+struct AsyncFile;   // AsyncFile.h
 #include "RHI/Vulkan/VkFormats.h"
 #include "RHI/Vulkan/DxsoTranslator.h"
 #include "RHI/Vulkan/ShaderCompiler.h"
@@ -18,6 +19,8 @@
 
 #include <condition_variable>
 #include <deque>
+#include <map>
+#include <set>
 #include <atomic>
 #ifndef _WIN32
 #include <pthread.h>
@@ -34,6 +37,11 @@ extern std::atomic<const char*> g_pWorkerStage;
 extern std::atomic<int64_t> g_aStatGpuUs;   // GPU time of profiled frames (rhi::TakeFrameStats)
 extern std::atomic<uint32_t> g_aStatGpuFrames;
 extern std::atomic<uint32_t> g_aStatPasses;
+// Main thread and worker handshake for the stats overlay (rhi::TakeFrameStats): QPC ticks or ns, summed per frame.
+extern std::atomic<int64_t> g_aStatWorkerWall, g_aStatWorkerIdle, g_aStatMainThrottle, g_aStatAcquire;
+extern std::atomic<uint64_t> g_aStatWorkerCpuNs, g_aStatMainCpuNs, g_aStatQueueDepth;
+// CPU time the calling thread has run, in ns (0 where the platform has no per-thread clock).
+uint64_t ThreadCpuNs();
 
 class VulkanInstance;
 class VulkanDevice;
@@ -316,6 +324,8 @@ struct ShaderModule
     bool (*ownerTryAddRef)(Unknown*) = nullptr;
     bool pixel = false;
     uint8_t ff = 0;          // fixed function: ffKey is its FFVSKey/FFPSKey (pipeline manifest)
+    VkShaderModule moduleNoClip = VK_NULL_HANDLE;  // vertex shaders: the same without gl_ClipDistance
+    uint16_t psInMask = 0xFFFF;  // pixel shaders: bit n = varying location n read
     uint8_t ffKey[128];
 };
 
@@ -388,6 +398,7 @@ struct PipelineKey
     uint8_t writeMask[kMaxRenderTargets];
     uint8_t samples;  // 0 = 1
     uint8_t alphaTest;  // the fragment shader keeps its alpha test (specialization constant 0, kGlslPixelHelpers)
+    uint8_t noClip;  // vs is the variant without user clip distances (no clip plane enabled); 2: also trimmed to ps
 };
 
 struct PipelineKeyHash
@@ -647,6 +658,8 @@ public:
                         const RECT* pDestRect, D3DTEXTUREFILTERTYPE Filter);
     HRESULT W_ColorFill(Surface* pSurface, const RECT* pRect, D3DCOLOR color);
     HRESULT W_Reset(D3DPRESENT_PARAMETERS* pPresentationParameters);
+    HRESULT FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness) override;
+    void W_FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness);
     void W_BeginEvent(const char* pName);
     void W_EndEvent();
 
@@ -984,6 +997,7 @@ public:
     VkPipeline CreateLibrary(const PipelineKey& k, VkGraphicsPipelineLibraryFlagsEXT eParts);
     VkPipeline GetLibrary(PipelineMap& kMap, const PipelineKey& kPart, VkGraphicsPipelineLibraryFlagsEXT eParts);
     void PrecompileShaderLibrary(VkShaderModule hModule, bool bPixel);
+    void DropShaderLibrary(VkShaderModule hModule);  // a vertex module destroyed before any pipeline used it
     void PurgeModule(VkShaderModule hModule);
     void OptimizerThread();
     // Pipeline manifest and start-up prewarm (VkPrewarm.cpp).
@@ -992,6 +1006,27 @@ public:
     std::unordered_map<uint64_t, uint32_t> m_kManifestSeen;
     std::string m_kManifestPath;
     std::mutex m_kModuleMapMutex;
+    // Vertex modules to their no-clip variants (CompileModule), for the prewarm; m_kModuleMapMutex.
+    std::unordered_map<VkShaderModule, VkShaderModule> m_kNoClipOf;
+    VkShaderModule NoClipOf(VkShaderModule h);
+    // No-clip vertex modules trimmed to the varyings a pixel shader reads: NVK compiles stages apart and stores
+    // every output. m_kNoClipSrc keeps the no-clip GLSL; m_kTrimOf maps (no-clip module, ps mask) to the trimmed
+    // module (the no-clip module itself if nothing could be trimmed); m_kPsInMask maps pixel modules to their
+    // masks for the prewarm. All m_kModuleMapMutex. m_aTrimGen bumps when variants die (draw-thread cache).
+    std::unordered_map<VkShaderModule, std::string> m_kNoClipSrc;
+    std::map<std::pair<VkShaderModule, uint32_t>, VkShaderModule> m_kTrimOf;
+    std::unordered_map<VkShaderModule, uint32_t> m_kPsInMask;
+    std::atomic<uint32_t> m_aTrimGen{0};
+    VkShaderModule TrimmedOf(VkShaderModule hNoClip, uint32_t uiPsMask);
+    // The trimmed module, or hNoClip while a shader worker trims it (GPL only: else a second full pipeline build).
+    VkShaderModule TrimmedOrQueue(VkShaderModule hNoClip, uint32_t uiPsMask);
+    std::set<std::pair<VkShaderModule, uint32_t>> m_kTrimPending;  // m_kModuleMapMutex
+    // Serial of each no-clip source (m_kModuleMapMutex): a handle reused while a trim compiles must not get it.
+    std::unordered_map<VkShaderModule, uint32_t> m_kNoClipSerial;
+    uint32_t m_uiNoClipSerial = 0;
+    std::deque<std::pair<VkShaderModule, uint32_t>> m_kTrimJobs;  // m_kShaderJobMutex
+    uint32_t PsInMaskOf(VkShaderModule hPS);
+    void DropTrimmed(VkShaderModule hNoClip);  // on the worker, in stream order, before hNoClip is destroyed
     std::unordered_map<uint64_t, ShaderModule*> m_kModuleByHash;
     std::recursive_mutex m_kFFMutex;
     std::thread m_kPrewarm;
@@ -1049,6 +1084,13 @@ public:
     uint32_t m_uiVSConstUploadCount = 0, m_uiPSConstUploadCount = 0;
     bool m_bVSConstHeader = false, m_bPSConstHeader = false;  // the current upload carries the int/bool registers
     ShaderCompiler m_kCompiler;
+    // FSR 1 (VkFsr.cpp).
+    struct FsrState* m_pFsr = nullptr;
+    bool FsrInit();
+    bool FsrPasses(Surface* pSrc, Surface* pDst, float fSharpness);
+    void FsrDestroy();
+    void FsrPass(VkCommandBuffer hCmd, VkPipeline hPipe, GpuImage& kSrc, GpuImage& kDst, VkImageView hDstView,
+                 const float* pConsts);
     bool InitDrawResources(std::string& error);
     void DestroyDrawResources();
     bool CompileModule(const std::string& glsl, bool bPixel, const char* pName, ShaderModule& kOut, bool bCount = true);
@@ -1098,7 +1140,11 @@ public:
     // ---- events, debug labels and the frame profiler (VkProfile.cpp)
     void BeginEvent(const char* pName) override;
     void EndEvent() override;
-    enum { kProfCategories = 5, kProfQueries = 256 };  // water, offscreen, scene, post, other
+    enum
+    {
+        kProfCategories = 5,
+        kProfQueries = 1024
+    };  // water, offscreen, scene, post, other
     struct ProfCounters
     {
         uint32_t draws, pipelineBinds, pipelinesCreated, shadersCompiled, samplerPushes, uboBinds, readbacks;
@@ -1108,9 +1154,26 @@ public:
         int64_t pipelineTicks, shaderTicks, submitTicks, presentTicks, fenceTicks, cpuFrameTicks, readbackTicks, lockWaitTicks, loaderWaitTicks;
         int64_t stagingWaitTicks, throttleTicks, constTicks, flushWaitTicks;
         uint64_t ringBytes;
+        // the two threads per frame: worker waiting for the stream and in vkAcquireNextImageKHR, CPU time of each;
+        // the main thread's side comes with the frame's commands (W_FrameCounters), so one row holds both
+        int64_t workerIdleTicks, acquireTicks;
+        uint64_t workerCpuNs;
+        uint64_t apiFrame, mainCpuNs;
+        int64_t mainFrameTicks, mainThrottleTicks;
+        int64_t presentAt, acquiredAt;  // when vkQueuePresentKHR returned and the image was acquired (QPC)
+        uint64_t verts;  // vertices or indices drawn
+        uint32_t queueDepth;
     };
     ProfCounters m_kProf = {};
     bool m_bProfile = false;
+    bool m_bFrameLogOnly = false;  // VK_RHI_PROFILE=2
+    bool m_bProfGpu = false;  // timestamp queries (off when the queue has none; the CSV keeps its CPU columns)
+    int64_t m_iWorkerIdleTicks = 0;  // worker: waiting for the stream since the last present
+    uint64_t m_uiWorkerCpuNs = 0;  // worker: thread CPU time at the last present
+    uint64_t m_uiMainCpuNs = 0;  // main: thread CPU time at the last Present call
+    uintptr_t m_uMainPresentKey = 0;  // main: the thread that made it (CPU times are per thread)
+    int64_t m_iMainPresentTicks = 0, m_iMainThrottleLast = 0;  // main: last Present call and its throttle wait
+    std::string m_kShotPath;  // worker: the screenshot this present writes
     Limits m_kLimits = {};
     VkDeviceSize m_uiRingSize = 32ull << 20;
     bool m_bBC = true;  // BCn sampling supported (Mali has none: those textures need an offline transcode)
@@ -1118,15 +1181,28 @@ public:
     bool m_bLabels = false;
     std::vector<std::string> m_kEventStack;
     int m_iCategory = 4;
+    // Events nested under a top-level one ("scene" > "opaque p12") keep their top-level category in the CSV and are
+    // timed on their own as "scene/opaque p12", logged as GPU ms a frame every 120 frames.
+    uint8_t m_ucDetail = 0;
+    std::vector<std::string> m_kDetailNames = std::vector<std::string>(1);
+    std::unordered_map<std::string, uint8_t> m_kDetailIds;
+    std::vector<double> m_kDetailMs = std::vector<double>(1);
+    uint32_t m_uiDetailFrames = 0;
+    void ProfEventState();  // category and detail from the event stack
     struct SlotProfile
     {
         VkQueryPool pool = VK_NULL_HANDLE;
         uint32_t used = 0;
         uint8_t category[kProfQueries];
+        uint8_t detail[kProfQueries];
         uint64_t frame = 0;
         bool endsFrame = false;
         bool pending = false;
+        int64_t cpuTicks = 0;  // CPU clock at submit, against the slot's first timestamp for the timer check
     } m_akSlotProf[kFrames];
+    // GPU timer check: the first (CPU submit, GPU start) pair, and when the rate was last logged.
+    uint64_t m_uiTimerGpu0 = 0;
+    int64_t m_iTimerCpu0 = 0, m_iTimerLog = 0;
     struct FrameRow
     {
         double gpu[kProfCategories];
@@ -1136,6 +1212,7 @@ public:
     };
     std::unordered_map<uint64_t, FrameRow> m_kProfRows;
     FILE* m_pProfCsv = nullptr;
+    AsyncFile* m_pProfAsync = nullptr;  // VkProfile.csv, written off the worker (AsyncFile.h)
     double m_dTimestampPeriod = 1.0;
     void ProfInit();
     void ProfShutdown();
@@ -1235,7 +1312,14 @@ public:
     // API-thread counters merged into the worker's profile at Present
     uint32_t m_uiApiStateCalls = 0, m_uiApiDedupe = 0;
     int64_t m_iApiTicks = 0;
-    void W_FrameCounters(uint32_t uiStateCalls, uint32_t uiDedupe, int64_t iApiTicks, uint64_t uiApiFrame);
+    struct MainFrame  // the main thread's frame up to this Present (VkProfile.csv)
+    {
+        int64_t frameTicks, throttleTicks;
+        uint64_t cpuNs;
+        uint32_t queueDepth;
+    };
+    void W_FrameCounters(uint32_t uiStateCalls, uint32_t uiDedupe, int64_t iApiTicks, uint64_t uiApiFrame,
+                         const MainFrame& kMain);
     void ApiMarkDrawBuffers();
     uint64_t m_uiWorkerApiFrame = 0;  // API frame the worker is recording
 

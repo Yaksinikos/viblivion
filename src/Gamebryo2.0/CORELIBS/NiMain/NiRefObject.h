@@ -6,6 +6,11 @@
 #include "Port/Win32.h"
 
 class NiTexture;
+#ifdef VIBLIVION
+class NiRefObject;
+// Render thread (Main.cpp): while it draws, objects main releases are parked and freed after main waits for it.
+bool ParkDelete(NiRefObject* apObject);
+#endif
 // Gamebryo 2.0 intrusive reference-counted base class.
 // Type location src: OR PDB.
 // CLASS NiRefObject. Name src: EXE

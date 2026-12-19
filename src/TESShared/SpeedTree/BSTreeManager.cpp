@@ -672,6 +672,23 @@ void BSTreeManager::UpdateWindMatrices()
     float fTotal = 0.0f;
     for (SInt32 i = 0; i < 4; i++)
     {
+#ifdef VIBLIVION
+        static double s_adWindPhase[4];
+        static float s_afPrevWindPhase[4];
+        if (g_afWindPhase[i] != s_afPrevWindPhase[i])
+            s_adWindPhase[i] = _finite(g_afWindPhase[i]) ? (double)g_afWindPhase[i] : 0.0;
+        double dPhase = s_adWindPhase[i];
+        if (_finite(appTimer.fDelta))
+            dPhase += (double)appTimer.fDelta;
+        if (fWindSpeed != 0.0f && _finite(fWindSpeed) && _finite(s_fLastWindSpeed))
+            dPhase = dPhase * (double)s_fLastWindSpeed / (double)fWindSpeed;
+        s_adWindPhase[i] = dPhase;
+        g_afWindPhase[i] = (float)dPhase;
+        s_afPrevWindPhase[i] = g_afWindPhase[i];
+        double dScale = (double)fWindSpeed * 20.0;
+        float fSin = (float)sin(fmod((double)g_afWindFrequency[i][0] * dScale * dPhase, 6.2831853071795865));
+        float fCos = (float)cos(fmod((double)g_afWindFrequency[i][1] * dScale * dPhase, 6.2831853071795865));
+#else
         float fPhase = g_afWindPhase[i] + appTimer.fDelta;
         g_afWindPhase[i] = fPhase;
         if (fWindSpeed != 0.0f)
@@ -684,6 +701,7 @@ void BSTreeManager::UpdateWindMatrices()
         float fScale = fWindSpeed * 20.0f;
         float fSin = sinf(g_afWindFrequency[i][0] * fScale * g_afWindPhase[i]);
         float fCos = cosf(g_afWindFrequency[i][1] * fScale * g_afWindPhase[i]);
+#endif
         if (i == 2)
         {
             float fAbsSin = fabsf(fSin);

@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/Oblivion/Interface/Menus/MessageMenu.cpp).
 #include "Gamebryo2.0/CORELIBS/NiMain/NiNode.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "Oblivion/AI/PlayerCharacter.h"
 #include "TESShared/MenuGameSettings.h"
 #include "Oblivion/Interface/FaderManager.h"
@@ -229,6 +232,9 @@ void (Error)(const char* format, ...);
 // FUNCTION PC1.2.1 0x005BC8B0 XB1.2.1 0x82333EE8 PC1.2 0x005BC6C0 PC1.1 0x005ADC60 PC1.0 0x005ADF70 XB1.0 ?.
 bool MessageMenu::Create(const char* axText, void (*afpResult)(), SInt32 aiFirstButtonResult, const char* axFirst, VaListPtr axList)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);  // render thread: its Swap updates and culls the menu tiles this replaces (scripts' message boxes)
+#endif
     Tile* pold_menu_tile = Tile::GetMenuByClass(Interface::eMessageMenu);
     if (pold_menu_tile)
         delete pold_menu_tile;

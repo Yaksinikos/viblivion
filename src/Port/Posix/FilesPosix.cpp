@@ -1193,6 +1193,7 @@ namespace
         struct timespec kMtime;
         off_t iSize;
         bool bDirty = false;   // written in memory, not yet saved (FlushIniWrites)
+        bool bMemory = false;  // port::SetMemoryIni: never reloaded from the file, never saved
     };
     std::mutex g_kIniLock;
     std::atomic<bool> g_bIniDirty;
@@ -1248,6 +1249,8 @@ namespace
         struct stat s;
         bool bExists = !stat(akPath.c_str(), &s);
         auto it = g_pInis->find(akPath);
+        if (it != g_pInis->end() && it->second.bMemory)
+            return &it->second;
         if (it != g_pInis->end() && it->second.bDirty)
             return &it->second;   // newer than the file
         if (it != g_pInis->end())
@@ -1380,6 +1383,7 @@ namespace
 {
     // Session ini overrides (port::SetSessionIni): read in place of the file and never written to it.
     std::unordered_map<std::string, std::string>* g_pSessionIni;
+    thread_local bool g_bIniFileOnly;  // port::SetIniFileOnly
 
     std::string SessionKey(LPCSTR apSection, LPCSTR apKey)
     {
@@ -1392,7 +1396,7 @@ namespace
     // Caller holds g_kIniLock.
     const std::string* SessionValue(LPCSTR apSection, LPCSTR apKey)
     {
-        if (!g_pSessionIni || !apSection || !apKey)
+        if (!g_pSessionIni || g_bIniFileOnly || !apSection || !apKey)
             return 0;
         auto it = g_pSessionIni->find(SessionKey(apSection, apKey));
         return it != g_pSessionIni->end() ? &it->second : 0;
@@ -1408,6 +1412,19 @@ namespace port
             g_pSessionIni = new std::unordered_map<std::string, std::string>;
         (*g_pSessionIni)[SessionKey(apSection, apKey)] = apValue;
     }
+
+    void SetMemoryIni(const char* apPath, const char* apSource)
+    {
+        std::lock_guard<std::mutex> l(g_kIniLock);
+        IniFile kSeed = *LoadIni(Resolve(apSource));
+        IniFile& f = (*g_pInis)[Resolve(apPath)];
+        f.kLines = kSeed.kLines;
+        f.iSize = -1;
+        f.bDirty = false;
+        f.bMemory = true;
+    }
+
+    void SetIniFileOnly(bool abOn) { g_bIniFileOnly = abOn; }
 }
 
 DWORD GetPrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpDefault, LPSTR lpReturnedString, DWORD nSize,
@@ -1495,6 +1512,11 @@ namespace port
         std::lock_guard<std::mutex> l(g_kIniLock);
         for (auto& kEntry : *g_pInis)
         {
+            if (kEntry.second.bMemory)
+            {
+                kEntry.second.bDirty = false;
+                continue;
+            }
             if (kEntry.second.bDirty && SaveIni(kEntry.first, &kEntry.second))
                 kEntry.second.bDirty = false;
         }

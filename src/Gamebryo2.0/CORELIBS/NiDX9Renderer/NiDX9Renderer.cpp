@@ -1,5 +1,8 @@
 // File src: Gamebryo 2.3.0.1 (CoreLibs/NiDX9Renderer/NiDX9Renderer.cpp).
 #include <assert.h>
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#endif
 #include "BSShader/ImageSpaceManager.h"
 #include "BSShader/BSRenderedTexture.h"
 #include "BSShader/BSShader.h"
@@ -1026,6 +1029,13 @@ void NiDX9Renderer::CalculateBoneMatrices(const NiSkinInstance* skin,
 {
     if (skin->GetFrameID() == m_pkVBManager->GetFrameID())
         return;
+#ifdef VIBLIVION
+    // Render thread: RenderNormals ends a frame after the release; keep the cull's matrices, not main's live skeleton.
+    if (WorldSnap::bOn && WorldSnap::bFrozen && skin->GetFrameID() == WorldSnap::uiSceneFrame && bPalettizedBones
+        && boneMatrixRegisters == 3 && skin->GetBoneMatrixRegisters() == 3
+        && NiRenderer::PosAdjust == WorldSnap::kSceneOrigin)
+        return;
+#endif
 
     ((NiSkinInstance*)skin)->SetFrameID(m_pkVBManager->GetFrameID());
 
@@ -1255,8 +1265,13 @@ void NiDX9Renderer::Do_RenderPoints(NiParticles* pkParticles)
 
     NiParticlesData* pkData =
         static_cast<NiParticlesData*>((NiGeometryData*)pkParticles->GetModelData());
+#ifdef VIBLIVION
+    NiTransform kWorld = SnapWorld(pkParticles);
+    NiBound kWorldBound = SnapWorldBound(pkParticles);
+#else
     NiTransform kWorld = pkParticles->GetWorldTransform();
     NiBound kWorldBound = pkParticles->GetWorldBound();
+#endif
 
     unsigned short usP = pkData->GetActiveVertexCount();
     unsigned short usMaxP = pkData->GetVertexCount();
@@ -1518,8 +1533,13 @@ void NiDX9Renderer::Do_RenderLines(NiLines* pkLines)
     if (usP == 0)
         return;
 
+#ifdef VIBLIVION
+    NiTransform kWorld = SnapWorld(pkLines);
+    NiBound kWorldBound = SnapWorldBound(pkLines);
+#else
     NiTransform kWorld = pkLines->GetWorldTransform();
     NiBound kWorldBound = pkLines->GetWorldBound();
+#endif
 
     // Place object in dynamic group if it is not already in a group
     m_pkGeometryGroupManager->AddObjectToGroup(
@@ -3207,8 +3227,13 @@ void NiDX9Renderer::Do_EndBatch()
     NiGeometry* pkGeometry = pkCurrObject->m_pkGeometry;
     const NiGeometryData* pkData = pkGeometry->GetModelData();
     const NiSkinInstance* pkSkinInstance = pkGeometry->GetSkinInstance();
+#ifdef VIBLIVION
+    const NiTransform* pkWorld = &SnapWorld(pkGeometry);
+    const NiBound* pkWorldBound = &SnapWorldBound(pkGeometry);
+#else
     const NiTransform* pkWorld = &pkGeometry->GetWorldTransform();
     const NiBound* pkWorldBound = &pkGeometry->GetWorldBound();
+#endif
 
     assert(m_pkBatchedPropertyState);
     assert(m_spBatchedShader);
@@ -3248,8 +3273,13 @@ void NiDX9Renderer::Do_EndBatch()
         pkGeometry = pkCurrObject->m_pkGeometry;
         pkData = pkGeometry->GetModelData();
         pkSkinInstance = pkGeometry->GetSkinInstance();
+#ifdef VIBLIVION
+        pkWorld = &SnapWorld(pkGeometry);
+        pkWorldBound = &SnapWorldBound(pkGeometry);
+#else
         pkWorld = &pkGeometry->GetWorldTransform();
         pkWorldBound = &pkGeometry->GetWorldBound();
+#endif
 
         // Setup the rendering pass
         uiRet = m_spBatchedShader->SetupRenderingPass(pkGeometry, 
@@ -3265,8 +3295,13 @@ void NiDX9Renderer::Do_EndBatch()
                 pkCurrObject->m_pkCurrPartition;
             pkData = pkGeometry->GetModelData();
             pkSkinInstance = pkGeometry->GetSkinInstance();
+#ifdef VIBLIVION
+            pkWorld = &SnapWorld(pkGeometry);
+            pkWorldBound = &SnapWorldBound(pkGeometry);
+#else
             pkWorld = &pkGeometry->GetWorldTransform();
             pkWorldBound = &pkGeometry->GetWorldBound();
+#endif
 
             // This should be a more generic check that compares the
             // number of bones the shader supports with the number of bones
@@ -5797,8 +5832,13 @@ void NiDX9Renderer::Do_RenderShape(NiTriShape* pkTriShape)
         return;
 
     NiSkinInstance* skin = geometry->GetSkinInstance();
+#ifdef VIBLIVION
+    NiTransform world = SnapWorld(geometry);
+    NiBound bound = SnapWorldBound(geometry);
+#else
     NiTransform world = geometry->GetWorldTransform();
     NiBound bound = geometry->GetWorldBound();
+#endif
     bool skinned = IsHardwareSkinned(geometry, 0);
 
     if (data->GetConsistency() != NiGeometryData::VOLATILE &&
@@ -5825,8 +5865,13 @@ void NiDX9Renderer::AddToBatch(NiGeometry* pkGeometry)
 
     NiGeometryData* pkData = pkGeometry->GetModelData();
     NiSkinInstance* pkSkinInstance = pkGeometry->GetSkinInstance();
+#ifdef VIBLIVION
+    const NiTransform& kWorld = SnapWorld(pkGeometry);
+    const NiBound& kWorldBound = SnapWorldBound(pkGeometry);
+#else
     const NiTransform& kWorld = pkGeometry->GetWorldTransform();
     const NiBound& kWorldBound = pkGeometry->GetWorldBound();
+#endif
 
     if (m_spBatchedShader == NULL)
     {

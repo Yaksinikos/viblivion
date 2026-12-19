@@ -14,6 +14,8 @@ namespace GamepadUI
     // Menu mode, each frame: the front menu's DoGamepad poll, then the pad's presses, with d-pad and left stick
     // repeat, as DoGamepadEvent calls. Does nothing while the keyboard and mouse were used last.
     void Dispatch(InterfaceManager* apManager);
+    // SDL joystick button index to the corresponding XGamePad button.
+    SInt32 PadButton(UInt8 button);
     // Spatial navigation for tiles without an xup/xdown/xleft/xright trait (mod and replacement menus, PC-only
     // layouts): the nearest focusable tile of apMenuTile in direction aeDir (the d-pad buttons), or 0.
     Tile* SpatialNext(Tile* apFrom, Tile* apMenuTile, SInt32 aeDir);

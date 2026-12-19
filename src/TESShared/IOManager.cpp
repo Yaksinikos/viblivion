@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/IOManager.cpp).
 #include <intrin.h>
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include <new>
 #include "Oblivion/AI/PlayerCharacter.h"
 #include "SDK/BSMemory/MemoryHeap.h"
@@ -1012,6 +1015,11 @@ extern SettingT<INISettingCollection> iPostProcessMillisecondsLoadingQueuedPrior
 // FUNCTION PC1.2.1 0x00433590 XB1.2.1 0x82149918 PC1.2 0x00433370 PC1.1 - PC1.0 - XB1.0 ?.
 void IOManager::UpdateQueue()
 {
+#ifdef VIBLIVION
+    // Before the budget: a render thread wait counted in it leaves one load a frame ("Loading area..." stall).
+    if (pPostProcessQueue->GetCount() || pModelLoader->pAttachDistant3DTaskQueue->GetCount())
+        RenderThreadTouch(RT_TOUCH_LOADS);
+#endif
     LARGE_INTEGER imaxTime;
     QueryPerformanceCounter(&imaxTime);
     if (eLoadingQueuedPriority == IO_TASK_PRIORITY_COUNT)
@@ -1020,6 +1028,10 @@ void IOManager::UpdateQueue()
         imaxTime.QuadPart += (__int64)iPostProcessMillisecondsLoadingQueuedPriority.uValue.u * iPerformanceCounterFrequency / 1000;
     pModelLoader->UpdateAttachDistant3DQueue();
     NiPointer<IOTask> sptask = pPostProcessQueue->Pop();
+#ifdef VIBLIVION
+    if (sptask)
+        RenderThreadTouch(RT_TOUCH_LOADS);  // render thread: finished loads attach to and change the scene it is drawing
+#endif
     while (sptask)
     {
         sptask->PostProcess();

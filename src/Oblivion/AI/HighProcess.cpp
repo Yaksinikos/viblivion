@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/Oblivion/AI/HighProcess.cpp).
 #include "BSShader/WaterShaderProperty.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "BSHavok/bhkBlendCollisionObject.h"
 #include "BSHavok/bhkBlendController.h"
 #include "BSHavok/bhkCharacterController.h"
@@ -2351,6 +2354,9 @@ void HighProcess::UpdateWadingWater(Actor* apActor)
             && !(apActor->GetParentCell()->GetWaterHeight() != 0.0f && !tes->GetInterior())
             && (apActor == pPlayer || list->NumWadingWater() <= 8))
         {
+#ifdef VIBLIVION
+            RenderThreadTouch(RT_TOUCH_GRASS_WATER);   // the render thread walks the wake list and borrows from the target pool
+#endif
             this->pWadingWater = new WadingWaterData;
             list->InitializeWadingWater(this->pWadingWater);
             this->pWadingWater->pActor = apActor;

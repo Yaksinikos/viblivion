@@ -240,6 +240,17 @@ struct BSStringNode
     BSStringNode* pNext;  // Name src: inferred
 };
 
+#ifdef VIBLIVION
+#include <string>
+#include <vector>
+namespace SoundPrefetch
+{
+    void Next(const char* apDir, const std::vector<std::string>& akNames, char* apPath);
+    bool CachedList(const char* apPattern, std::vector<std::string>& akNames);
+    void StoreList(const char* apPattern, const std::vector<std::string>& akNames);
+}
+#endif
+
 // Name src: OR PDB.
 // FUNCTION PC1.2.1 0x006A9CD0 XB1.2.1 0x822673E8 PC1.2 0x006A9800 PC1.1 0x00691A70 PC1.0 0x00691830 XB1.0 ?.
 bool AudioManager::PickRandomFilename(char* apPath)
@@ -249,6 +260,21 @@ bool AudioManager::PickRandomFilename(char* apPath)
     strcat(acPattern, "*.wav");
     if (!ArchiveManager::bInvalidateOlderFiles.uValue.b)
         return ArchiveManager::GetRandomFileNameForDirectory(acPattern, apPath, ARCHIVE_TYPE_SOUNDS);
+#ifdef VIBLIVION
+    // The list as first built this session: each build opened the loose directory on the SD (6-9 ms on Switch).
+    if (FpsUnlock::bOptSndPf)
+    {
+        std::vector<std::string> kCached;
+        if (SoundPrefetch::CachedList(acPattern, kCached))
+        {
+            if (kCached.empty())
+                return false;
+            strcpy(apPath, kCached[(UInt32)Random() % (UInt32)kCached.size()].c_str());
+            SoundPrefetch::Next(acPattern, kCached, apPath);
+            return true;
+        }
+    }
+#endif
     BSStringNode* pList = (BSStringNode*)FileFinder::BuildFileList(acPattern, apPath, 8, 0);
     if (pList)
     {
@@ -258,6 +284,9 @@ bool AudioManager::PickRandomFilename(char* apPath)
                 ++iCount;
         if (iCount)
         {
+#ifdef VIBLIVION
+            std::vector<std::string> kNames;
+#endif
             SInt32 iPick = (UInt32)Random() % iCount;
             BSStringNode* p = pList;
             while (p)
@@ -265,15 +294,30 @@ bool AudioManager::PickRandomFilename(char* apPath)
                 if (!iPick)
                     strcpy(apPath, p->pString);
                 --iPick;
+#ifdef VIBLIVION
+                if (p->pString)
+                    kNames.push_back(p->pString);
+#endif
                 delete p->pString;
                 p = p->pNext;
             }
             reinterpret_cast<BSSimpleList<char*>*>(pList)->RemoveAll();
             delete pList;
+#ifdef VIBLIVION
+            if (FpsUnlock::bOptSndPf)
+            {
+                SoundPrefetch::StoreList(acPattern, kNames);
+                SoundPrefetch::Next(acPattern, kNames, apPath);
+            }
+#endif
             return true;
         }
         delete pList;
     }
+#ifdef VIBLIVION
+    if (FpsUnlock::bOptSndPf)
+        SoundPrefetch::StoreList(acPattern, std::vector<std::string>());
+#endif
     return false;
 }
 
@@ -294,6 +338,21 @@ bool AudioManager::PickSmallestFilename(char* apPath)
 
 #ifdef VIBLIVION
 #include <deque>
+// Joins an audio worker that has been told to stop. It stops at its next check (one file read or decode batch), so
+// this waits for it however long that takes: one still running after audio teardown would use freed state.
+static void JoinAudioThread(HANDLE& ahThread, const char* apName)
+{
+    if (!ahThread)
+        return;
+    if (WaitForSingleObject(ahThread, 2000) == WAIT_TIMEOUT)
+    {
+        fprintf(stderr, "audio: waiting for %s thread to stop\n", apName);
+        WaitForSingleObject(ahThread, INFINITE);
+    }
+    CloseHandle(ahThread);
+    ahThread = 0;
+}
+
 // Voice MP3s: the first frames decode inline, the rest on one worker; ~TESGameSound cancels before releasing.
 SettingT<INISettingCollection> iVoiceSyncFrames("iVoiceSyncFrames:Audio", 16);
 namespace VoiceDecoder
@@ -430,12 +489,7 @@ namespace VoiceDecoder
         bStopped = true;
         LeaveCriticalSection(&kWork);
         SetEvent(hWake);
-        if (hThread)
-        {
-            WaitForSingleObject(hThread, 2000);
-            CloseHandle(hThread);
-            hThread = 0;
-        }
+        JoinAudioThread(hThread, "voice decode");
     }
 }
 #endif
@@ -633,6 +687,7 @@ LRESULT CALLBACK MMIOReadBSFileProc(LPSTR lpmmioinfo, UINT uMsg, LPARAM lParam1,
 #ifdef VIBLIVION
 #include <list>
 #include <string>
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 // Decoded WAV cache, LRU capped by iSoundCacheKB (0 disables): each play used to stat, parse and byte-copy the file.
@@ -644,7 +699,9 @@ namespace SoundCache
     static List kLru;
     static std::unordered_map<std::string, List::iterator> kIndex;
     static std::unordered_set<std::string> kMissing;
+    static std::unordered_set<std::string> kLoading;   // being read by some thread: others wait, not read it twice
     static size_t uiBytes;
+    static thread_local bool bPrefetch;
     static CRITICAL_SECTION kLock;
     static struct Init { Init() { InitializeCriticalSection(&kLock); } } kInit;
 
@@ -755,6 +812,12 @@ namespace SoundCache
         std::string k = Key(apFileName);
         size_t uiCap = (size_t)iSoundCacheKB.uValue.i * 1024;
         EnterCriticalSection(&kLock);
+        while (kLoading.count(k))
+        {
+            LeaveCriticalSection(&kLock);
+            Sleep(1);
+            EnterCriticalSection(&kLock);
+        }
         if (kMissing.count(k))
         {
             LeaveCriticalSection(&kLock);
@@ -768,18 +831,35 @@ namespace SoundCache
             LeaveCriticalSection(&kLock);
             return true;
         }
+        kLoading.insert(k);
+        unsigned uiCacheKB = (unsigned)(uiBytes >> 10), uiEntries = (unsigned)kIndex.size();
         LeaveCriticalSection(&kLock);
-        if (!Load(apFileName, akOut))
+        LARGE_INTEGER kT0, kT1, kFreq;
+        QueryPerformanceCounter(&kT0);
+        bool bLoaded = Load(apFileName, akOut);
+        if (FpsUnlock::QShowStats())
+        {
+            QueryPerformanceCounter(&kT1);
+            QueryPerformanceFrequency(&kFreq);
+            fprintf(stderr, "sound miss%s: %s %u bytes %.2f ms (cache %u KB, %u entries)\n", bPrefetch ? " bg" : "", k.c_str(), (unsigned)akOut.kData.size(),
+                    (double)(kT1.QuadPart - kT0.QuadPart) * 1000.0 / (double)kFreq.QuadPart, uiCacheKB, uiEntries);
+        }
+        if (!bLoaded)
         {
             EnterCriticalSection(&kLock);
+            kLoading.erase(k);
             if (kMissing.size() < 4096)
                 kMissing.insert(k);
             LeaveCriticalSection(&kLock);
             return false;
         }
-        if (akOut.kData.size() > uiCap / 4)
-            return true;   // too big to keep
         EnterCriticalSection(&kLock);
+        kLoading.erase(k);
+        if (akOut.kData.size() > uiCap / 4)
+        {
+            LeaveCriticalSection(&kLock);
+            return true;   // too big to keep
+        }
         if (!kIndex.count(k))
         {
             kLru.push_front(std::make_pair(k, akOut));
@@ -794,6 +874,112 @@ namespace SoundCache
         }
         LeaveCriticalSection(&kLock);
         return true;
+    }
+}
+
+// Random sounds from a directory (ambient birds, wind gusts): each play takes the pick loaded ahead on the
+// previous one, so the SD read (3-18 ms) is off the main thread. Retail's own pick, and its Random() call,
+// becomes the next one; every play is still a uniform pick from the directory.
+namespace SoundPrefetch
+{
+    static std::unordered_map<std::string, std::string> kNext;   // directory -> pick already queued for load
+    static std::deque<std::string> kQueue;
+    static CRITICAL_SECTION kLock;
+    static HANDLE hWake;
+    static HANDLE hThread;   // joined at Shutdown: on Switch the loader keeps the process after the game returns
+    static volatile LONG iStarted;
+    static volatile LONG iStopped;   // set by Shutdown on main, read by the worker
+    static UInt32 uiSeed = 0x9E3779B9;
+    static struct Init { Init() { InitializeCriticalSection(&kLock); hWake = CreateEventA(0, FALSE, FALSE, 0); } } kInit;
+
+    static DWORD WINAPI Run(LPVOID)
+    {
+        SoundCache::bPrefetch = true;
+        for (;;)
+        {
+            WaitForSingleObject(hWake, INFINITE);
+            for (;;)
+            {
+                if (InterlockedCompareExchange(&iStopped, 0, 0))
+                    return 0;
+                EnterCriticalSection(&kLock);
+                if (kQueue.empty())
+                {
+                    LeaveCriticalSection(&kLock);
+                    break;
+                }
+                std::string kName = kQueue.front();
+                kQueue.pop_front();
+                LeaveCriticalSection(&kLock);
+                SoundCache::Entry kWav;
+                SoundCache::Get(kName.c_str(), kWav);
+            }
+        }
+    }
+
+    void Next(const char* apDir, const std::vector<std::string>& akNames, char* apPath)
+    {
+        if (akNames.empty() || iSoundCacheKB.uValue.i <= 0 || InterlockedCompareExchange(&iStopped, 0, 0))
+            return;
+        std::string kKey = SoundCache::Key(apDir);
+        std::string kLoad;
+        EnterCriticalSection(&kLock);
+        std::unordered_map<std::string, std::string>::iterator it = kNext.find(kKey);
+        if (it != kNext.end() && std::find(akNames.begin(), akNames.end(), it->second) != akNames.end())
+        {
+            kLoad = apPath;
+            strcpy(apPath, it->second.c_str());
+            it->second = kLoad;
+        }
+        else
+        {
+            uiSeed = uiSeed * 1664525 + 1013904223;
+            kLoad = akNames[(uiSeed >> 8) % akNames.size()];
+            if (kNext.size() < 4096)
+                kNext[kKey] = kLoad;
+        }
+        // a one-file directory: the play loads it; a full queue: the next play reads from the SD
+        bool bQueue = _stricmp(kLoad.c_str(), apPath) != 0 && kQueue.size() < 64;
+        if (bQueue)
+            kQueue.push_back(kLoad);
+        LeaveCriticalSection(&kLock);
+        if (!bQueue)
+            return;
+        if (!InterlockedCompareExchange(&iStarted, 1, 0))
+            hThread = CreateThread(0, 0, Run, 0, 0, 0);
+        SetEvent(hWake);
+    }
+
+    static std::unordered_map<std::string, std::vector<std::string> > kLists;   // pattern -> BuildFileList names (kLock)
+
+    bool CachedList(const char* apPattern, std::vector<std::string>& akNames)
+    {
+        std::string kKey = SoundCache::Key(apPattern);
+        EnterCriticalSection(&kLock);
+        std::unordered_map<std::string, std::vector<std::string> >::iterator it = kLists.find(kKey);
+        bool bFound = it != kLists.end();
+        if (bFound)
+            akNames = it->second;
+        LeaveCriticalSection(&kLock);
+        return bFound;
+    }
+
+    void StoreList(const char* apPattern, const std::vector<std::string>& akNames)
+    {
+        std::string kKey = SoundCache::Key(apPattern);
+        EnterCriticalSection(&kLock);
+        if (kLists.size() < 4096)
+            kLists[kKey] = akNames;
+        LeaveCriticalSection(&kLock);
+    }
+
+    static void Shutdown()
+    {
+        InterlockedExchange(&iStopped, 1);
+        if (!iStarted)
+            return;
+        SetEvent(hWake);
+        JoinAudioThread(hThread, "sound prefetch");
     }
 }
 #endif
@@ -2244,6 +2430,7 @@ AudioManager::~AudioManager()
     }
 #ifdef VIBLIVION
     VoiceDecoder::Shutdown();
+    SoundPrefetch::Shutdown();
 #endif
     if (pDirectSound)
         this->pDirectSound->Release();

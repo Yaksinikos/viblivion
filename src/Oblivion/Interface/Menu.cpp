@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/Oblivion/Interface/Menu.cpp).
 #include "BSHavok/bhkBlendController.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "OblivionVersion.h"
 #include "BSHavok/bhkCharacterController.h"
 #include "BSHavok/bhkCollisionObject.h"
@@ -766,6 +769,9 @@ Tile* Menu::RenderTemplate(Tile* apParent, const char* axName, Tile* apLast)
     }
     if (ptemplate)
     {
+#ifdef VIBLIVION
+        RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread updates the tree this joins
+#endif
         Tile::BuildStorage* pbuild = Tile::pBuild;
         Tile::pBuild = new Tile::BuildStorage;
         Tile::pBuild->SetTemplate(ptemplate);

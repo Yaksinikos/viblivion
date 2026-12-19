@@ -88,6 +88,9 @@ NiD3DRenderStateGroup::~NiD3DRenderStateGroup()
 
     m_pkRenderStates = 0;
     m_pkSavedRenderStates = 0;
+#ifdef VIBLIVION
+    FindInvalidate();
+#endif
 }
 
 // Name & args & locals src: Gamebryo 1.2.2.6. Body src: Gamebryo 1.2.2.6 (verbatim).
@@ -279,6 +282,9 @@ void NiD3DRenderStateGroup::ReleaseRenderStateGroup(NiD3DRenderStateGroup* pkGro
     }
     pkGroup->m_pkSavedRenderStates = 0;
     pkGroup->m_uiSavedStateCount = 0;
+#ifdef VIBLIVION
+    pkGroup->FindInvalidate();
+#endif
 
     ms_pkRenderStateGroupPool->ReleaseObject(pkGroup);
 }
@@ -308,6 +314,9 @@ void NiD3DRenderStateGroup::RemoveRSEntryFromNoSaveList(NiD3DRSEntry* pkEntry)
     // Clear the entry just for safety?
     pkEntry->SetNext(0);
     pkEntry->SetPrev(0);
+#ifdef VIBLIVION
+    FindInvalidate();
+#endif
 }
 
 // Name & args & locals src: Gamebryo 1.2.2.6. Body src: Gamebryo 1.2.2.6 (verbatim).
@@ -335,6 +344,9 @@ void NiD3DRenderStateGroup::RemoveRSEntryFromSavedList(NiD3DRSEntry* pkEntry)
     // Clear the entry just for safety?
     pkEntry->SetNext(0);
     pkEntry->SetPrev(0);
+#ifdef VIBLIVION
+    FindInvalidate();
+#endif
 }
 
 // Name & args & locals src: Gamebryo 1.2.2.6. Body src: Gamebryo 1.2.2.6 (verbatim).
@@ -342,6 +354,32 @@ void NiD3DRenderStateGroup::RemoveRSEntryFromSavedList(NiD3DRSEntry* pkEntry)
 NiD3DRenderStateGroup::NiD3DRSEntry*
 NiD3DRenderStateGroup::FindRenderStateEntry(UInt32 uiState, bool& bInSaveList)
 {
+#ifdef VIBLIVION
+    if (!m_bFindValid)
+        FindBuild();
+    if (!m_bFindLinear)
+    {
+        UInt32 uiTag = uiState + 1;
+        for (UInt32 i = (uiState * 0x9E3779B1u) >> 27;; i = (i + 1) & (kFindSlots - 1))
+        {
+            UInt32 uiSlot = m_auiFindState[i];
+            if (uiSlot == uiTag || !uiSlot)
+            {
+                NiD3DRSEntry* pkFound = uiSlot ? m_apFindEntry[i] : 0;
+                if (pkFound)
+                    bInSaveList = ((m_uiFindSaved >> i) & 1) != 0;
+                return pkFound;
+            }
+        }
+    }
+    return FindLinear(uiState, bInSaveList);
+}
+
+// The list search, as retail.
+NiD3DRenderStateGroup::NiD3DRSEntry*
+NiD3DRenderStateGroup::FindLinear(UInt32 uiState, bool& bInSaveList)
+{
+#endif
     NiD3DRSEntry* pkCheckEntry;
     
     // Check the no-save list first.
@@ -384,7 +422,38 @@ void NiD3DRenderStateGroup::InsertRSEntryIntoSavedList(NiD3DRSEntry* entry)
     entry->SetPrev(0);
     m_pkSavedRenderStates = entry;
     m_uiSavedStateCount++;
+#ifdef VIBLIVION
+    FindInvalidate();
+#endif
 }
+
+#ifdef VIBLIVION
+// Both lists into the index; a state already indexed keeps its first entry, as the list search finds the no-save
+// list first. Too many entries: the list search stays.
+void NiD3DRenderStateGroup::FindBuild()
+{
+    m_bFindValid = true;
+    m_bFindLinear = m_uiStateCount + m_uiSavedStateCount > kFindMax;
+    if (m_bFindLinear)
+        return;
+    memset(m_auiFindState, 0, sizeof(m_auiFindState));
+    m_uiFindSaved = 0;
+    for (int iList = 0; iList < 2; iList++)
+        for (NiD3DRSEntry* p = iList ? m_pkSavedRenderStates : m_pkRenderStates; p; p = p->GetNext())
+        {
+            UInt32 uiState = p->GetRenderState();
+            UInt32 i = (uiState * 0x9E3779B1u) >> 27;
+            while (m_auiFindState[i] && m_auiFindState[i] != uiState + 1)
+                i = (i + 1) & (kFindSlots - 1);
+            if (m_auiFindState[i])
+                continue;
+            m_auiFindState[i] = uiState + 1;
+            m_apFindEntry[i] = p;
+            if (iList)
+                m_uiFindSaved |= 1u << i;
+        }
+}
+#endif
 
 // FUNCTION PC1.2.1 0x00772820 XB1.2.1 ? PC1.2 0x008AB660 PC1.1 0x006D75B0 PC1.0 0x006D7660 XB1.0 ?.
 

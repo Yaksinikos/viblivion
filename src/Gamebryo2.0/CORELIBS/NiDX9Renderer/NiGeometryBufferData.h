@@ -61,6 +61,12 @@ public:
         else
             return 0;
     }
+#ifdef VIBLIVION
+    // The chip array IsVBChipValid walks before each draw.
+    void PrefetchVBChips() const { VIBLIVION_PREFETCH(m_ppkVBChip); }
+    // The first chip, once the array has arrived.
+    void PrefetchVBChip0() const { if (m_uiStreamCount && m_ppkVBChip) VIBLIVION_PREFETCH(m_ppkVBChip[0]); }
+#endif
     // Name src: Gamebryo 2.3.0.1. Args & locals src: Gamebryo 1.2.2.6. Body src: Gamebryo 1.2.2.6 (verbatim).
     // FUNCTION PC1.2.1 0x00777F10 XB1.2.1 0x825D5238 PC1.2 0x008B90B0 PC1.1 0x006DCC20 PC1.0 0x006DCC70 XB1.0 ?.
     bool IsVBChipValid() const;

@@ -26,6 +26,8 @@ std::atomic<uint32_t> g_aStatPasses{0}, g_aStatTransitions{0};
 std::atomic<uint64_t> g_aTotalPresents{0};
 std::atomic<int64_t> g_aTotalFenceTicks{0};
 std::atomic<uint32_t> g_aStatGpuFrames{0};
+std::atomic<int64_t> g_aStatWorkerWall{0}, g_aStatWorkerIdle{0}, g_aStatMainThrottle{0}, g_aStatAcquire{0};
+std::atomic<uint64_t> g_aStatWorkerCpuNs{0}, g_aStatMainCpuNs{0}, g_aStatQueueDepth{0};
 
 static const VkDeviceSize kRingSlack = 8192;  // >= the largest dynamic uniform range
 
@@ -1837,10 +1839,11 @@ HRESULT VulkanDevice::W_Present(const RECT*, const RECT*, HWND, const RGNDATA*)
     EndRendering();
     MergePrewarmed();
     SwapInOptimizedPipelines();
-    if (const char* pShot = TakeScreenshotRequest())
+    if (!m_kShotPath.empty())
     {
-        HRESULT hr = SaveSurfaceToFile(pShot, m_pBackBuffer);
-        Log("RHI: screenshot %s: %s (0x%08X)", pShot, SUCCEEDED(hr) ? "written" : "FAILED", (unsigned)hr);
+        HRESULT hr = SaveSurfaceToFile(m_kShotPath.c_str(), m_pBackBuffer);
+        Log("RHI: screenshot %s: %s (0x%08X)", m_kShotPath.c_str(), SUCCEEDED(hr) ? "written" : "FAILED", (unsigned)hr);
+        m_kShotPath.clear();
     }
     uint32_t w = 0, h = 0;
     bool bVisible = platform::GetWindowClientSize(m_hWnd, w, h);
@@ -1862,7 +1865,10 @@ HRESULT VulkanDevice::W_Present(const RECT*, const RECT*, HWND, const RGNDATA*)
     if (bVisible && m_hSwapchain)
     {
         g_pWorkerStage = "acquire";
+        int64_t tAcquire = Ticks();
         r = vkAcquireNextImageKHR(m_hDevice, m_hSwapchain, UINT64_MAX, Frame().acquire, VK_NULL_HANDLE, &uiImage);
+        m_kProf.acquireTicks += Ticks() - tAcquire;
+        m_kProf.acquiredAt = Ticks();
         g_pWorkerStage = "recording";
     }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
@@ -2010,6 +2016,7 @@ HRESULT VulkanDevice::W_Present(const RECT*, const RECT*, HWND, const RGNDATA*)
         ReportVkError("vkQueuePresentKHR", r, __FILE__, __LINE__);
     m_iTicksPresent += Ticks() - tPresent;
     m_kProf.presentTicks += Ticks() - tQueuePresent;
+    m_kProf.presentAt = Ticks();
     StagingTrim();
     static uint64_t s_uiPresents;
     int64_t iNow = Ticks();
@@ -2611,6 +2618,13 @@ FrameStats TakeFrameStats()
     k.uiGpuFrames = vk::g_aStatGpuFrames.exchange(0);
     k.uiPasses = vk::g_aStatPasses.exchange(0);
     k.uiTransitions = vk::g_aStatTransitions.exchange(0);
+    k.fWorkerWallMs = (double)vk::g_aStatWorkerWall.exchange(0) * f;
+    k.fWorkerIdleMs = (double)vk::g_aStatWorkerIdle.exchange(0) * f;
+    k.fWorkerCpuMs = (double)vk::g_aStatWorkerCpuNs.exchange(0) * 1e-6;
+    k.fAcquireMs = (double)vk::g_aStatAcquire.exchange(0) * f;
+    k.fMainThrottleMs = (double)vk::g_aStatMainThrottle.exchange(0) * f;
+    k.fMainCpuMs = (double)vk::g_aStatMainCpuNs.exchange(0) * 1e-6;
+    k.uiQueueDepthSum = (uint32_t)vk::g_aStatQueueDepth.exchange(0);
     return k;
 }
 

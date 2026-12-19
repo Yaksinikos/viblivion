@@ -27,6 +27,9 @@ inline NiRefObject::~NiRefObject()
 inline void NiRefObject::DecRefCount()
 {
     if (NiAtomicDecrement(m_uiRefCount) == 0)
+#ifdef VIBLIVION
+        if (!ParkDelete(this))  // parks only on main, while the render thread draws
+#endif
         delete this;
 }
 

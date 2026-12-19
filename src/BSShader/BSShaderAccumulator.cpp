@@ -1,7 +1,12 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/bsshaderaccumulator.cpp).
 #include "BSHavok/bhkBlendController.h"
 #ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#include "RenderThread.h"
+#endif
+#ifdef VIBLIVION
 #include "FpsUnlock.h"
+#include <vector>
 #endif
 #include "BSHavok/bhkCharacterController.h"
 #include "BSHavok/bhkEntityListener.h"
@@ -21,6 +26,9 @@
 #include "BSShader/ParticleShaderProperty.h"
 #include "BSShader/BSShaderManager.h"
 #include "BSShader/BSShaderProperty.h"
+#ifdef VIBLIVION
+#include "BSShader/GeometryDecalShaderProperty.h"
+#endif
 #include "BSShader/DebugShader.h"
 #include "BSShader/Lighting30Shader.h"
 #include "BSShader/MapShader.h"
@@ -51,6 +59,9 @@
 #include "Gamebryo2.0/CORELIBS/NiCollision/NiPick.h"
 #include "Gamebryo2.0/CORELIBS/NiDX9Renderer/NiD3DDefines.h"
 #include "Gamebryo2.0/CORELIBS/NiDX9Renderer/NiD3DPass.h"
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiDX9Renderer/NiGeometryBufferData.h"
+#endif
 #include "Gamebryo2.0/CORELIBS/NiDX9Renderer/NiD3DShader.h"
 #include "Gamebryo2.0/CORELIBS/NiDX9Renderer/NiD3DTextureStage.h"
 #include "Gamebryo2.0/CORELIBS/NiDX9Renderer/NiD3DUtils.h"
@@ -464,6 +475,41 @@ void BSShaderAccumulator::RenderPassList(UInt32 aiPassEnum, bool abAlphaPass)
         Lighting30Shader::DisableNonVolatileConstantsForPass(aiPassEnum);
     while (pPos)
     {
+#ifdef VIBLIVION
+        // look-ahead, one level of the pointer chain per item: node and pass four on, geometry three on, properties
+        // and model data two on, buffer data one on, then its VB chips (IsVBChipValid, PackGeometryBuffer)
+        BSTPersistentList<NiTPointerAllocator<unsigned int >, BSShaderProperty::RenderPass * >::ListItem* p1 = pPos->pNext;
+        BSTPersistentList<NiTPointerAllocator<unsigned int >, BSShaderProperty::RenderPass * >::ListItem* p2 = p1 ? p1->pNext : 0;
+        BSTPersistentList<NiTPointerAllocator<unsigned int >, BSShaderProperty::RenderPass * >::ListItem* p3 = p2 ? p2->pNext : 0;
+        if (p3)
+        {
+            VIBLIVION_PREFETCH(p3->pNext);
+            VIBLIVION_PREFETCH(p3->tElement);
+        }
+        if (p2 && p2->tElement)
+        {
+            const char* pGeom = (const char*)p2->tElement->pGeometry;
+            VIBLIVION_PREFETCH(pGeom);
+            VIBLIVION_PREFETCH(pGeom + 64);
+            VIBLIVION_PREFETCH(pGeom + 128);
+            VIBLIVION_PREFETCH(pGeom + 192);
+        }
+        if (NiGeometry* pGeom = p1 && p1->tElement ? p1->tElement->pGeometry : 0)
+        {
+            pGeom->PrefetchPropertyList();
+            VIBLIVION_PREFETCH(pGeom->GetPropertyStateP());
+            VIBLIVION_PREFETCH(pGeom->GetModelData());
+            if (NiGeometryData* pData = pGeom->GetModelData())
+                VIBLIVION_PREFETCH(pData->GetRendererData());
+        }
+        if (NiGeometry* pGeom = pPos->tElement ? pPos->tElement->pGeometry : 0)
+            if (NiGeometryData* pData = pGeom->GetModelData())
+                if (const NiGeometryBufferData* pBuff = (const NiGeometryBufferData*)pData->GetRendererData())
+                {
+                    pBuff->PrefetchVBChips();
+                    pBuff->PrefetchVBChip0();
+                }
+#endif
         pPass = akPassLists[usIndex].GetNext(pPos);
         BSTPersistentList<NiTPointerAllocator<unsigned int >, NiGeometry * >::ListItem* pFound = 0;
         if (BSShaderManager::bOcclusionQuery)
@@ -698,6 +744,10 @@ void BSShaderAccumulator::RenderGroupPassList(BSTPersistentList<NiTPointerAlloca
 // FUNCTION PC1.2.1 0x007AA4D0 XB1.2.1 0x826C27D0 PC1.2 0x007B8EC0 PC1.1 0x00859A80 PC1.0 0x00859940 XB1.0 ?.
 void BSShaderAccumulator::ClearAllBoundVolumes()
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread's FinishAccumulating walks this list
+    ApplyVolumeUpdates();   // a touch that found the frame done did not apply them, and they point at these volumes
+#endif
     while (ReferenceVolumeList.GetSize())
     {
         delete ReferenceVolumeList.GetHead();
@@ -777,6 +827,29 @@ BSShaderAccumulator::ImmediateGeometryGroup* BSShaderAccumulator::GetCurrentGrou
     return pkCurrentGroup;
 }
 
+#ifdef VIBLIVION
+// Volumes main updates while the render thread draws: applied at the next sync, so a query never reads a centre from
+// one frame and a radius from the next, and main doesn't wait.
+struct VolumeUpdate
+{
+    ReferenceVolume* pVolume;
+    NiBound kBound;
+    bool bRunTest;
+};
+static std::vector<VolumeUpdate> s_kVolumeUpdates;
+void ApplyVolumeUpdates()   // main, render thread idle (RenderThreadSync)
+{
+    for (size_t i = 0; i < s_kVolumeUpdates.size(); i++)
+    {
+        VolumeUpdate& r = s_kVolumeUpdates[i];
+        r.pVolume->m_kBound.m_kCenter = r.kBound.m_kCenter;
+        r.pVolume->m_kBound.m_fRadius = r.kBound.m_fRadius;
+        r.pVolume->bRunTest = r.bRunTest;
+    }
+    s_kVolumeUpdates.clear();
+}
+#endif
+
 // Name src: OR PDB. Args src: FNV PDB.
 // FUNCTION PC1.2.1 0x007ABD00 XB1.2.1 ? PC1.2 0x007BA6A0 PC1.1 0x0085AFE0 PC1.0 0x0085AEC0 XB1.0 ?.
 void BSShaderAccumulator::AddAndUpdateBoundVolume(UInt32 auiReferenceID, const NiBound& aBound, bool abRunTest)
@@ -787,12 +860,23 @@ void BSShaderAccumulator::AddAndUpdateBoundVolume(UInt32 auiReferenceID, const N
         ReferenceVolume* pElement = ReferenceVolumeList.GetNext(pNode);
         if (pElement && pElement->m_uiKey == auiReferenceID)
         {
+#ifdef VIBLIVION
+            if (RenderThreadBusyOnMain())
+            {
+                VolumeUpdate kUpdate = {pElement, aBound, abRunTest};
+                s_kVolumeUpdates.push_back(kUpdate);
+                return;
+            }
+#endif
             pElement->m_kBound.m_kCenter = aBound.m_kCenter;
             pElement->m_kBound.m_fRadius = aBound.m_fRadius;
             pElement->bRunTest = abRunTest;
             return;
         }
     }
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread's FinishAccumulating walks this list
+#endif
     ReferenceVolume* pvolume = new ReferenceVolume(aBound, auiReferenceID);
     ReferenceVolumeList.AddHead(pvolume);
 }
@@ -1484,6 +1568,37 @@ bool BSShaderAccumulator::bCellHasWater;
 // GLOBAL PC1.2.1 0x00B42CE2 XB1.2.1 ? PC1.2 0x00B9E81A PC1.1 0x00B691AE PC1.0 0x00B4F52E XB1.0 ?. Name src: OR PDB
 bool BSShaderAccumulator::bUnderWater;
 
+#ifdef VIBLIVION
+bool WorldSnap::bOn;
+bool WorldSnap::bFrozen;
+UInt32 WorldSnap::uiSceneFrame;
+NiPoint3 WorldSnap::kSceneOrigin;
+UInt32 WorldSnap::uiGen = 1;
+UInt32 WorldSnap::uiFill;
+bool WorldSnap::bWarnedFull;
+WorldSnap::Entry WorldSnap::akTable[WorldSnap::kSize];
+
+// Render thread: a geometry's world transform, bound and skinning matrices, taken before the next frame's update can
+// move it; the lighting shaders' own CalculateBoneMatrices call (same arguments) finds the matrices made this frame.
+// Each offscreen pass ends its own frame (StopOffscreen), so the skin stamp of a shadow or reflection pass is stale
+// by the scene's registration and the scene's camera origin is used.
+void SnapGeometry(NiGeometry* apGeometry)
+{
+    const NiTransform& kWorld = WorldSnap::Put(apGeometry, apGeometry->GetWorldTransform(),
+        apGeometry->GetWorldBound());
+    NiSkinInstance* pSkin = apGeometry->GetSkinInstance();
+    if (!pSkin)
+        return;
+    // a default property state holds a plain NiShadeProperty, with no flags
+    NiPropertyState* pState = apGeometry->GetPropertyState();
+    NiProperty* pShade = pState ? pState->GetAt(NiPropertyState::SHADE) : 0;
+    // decals have their own skin instance and no skinned flag, and skin at draw time too
+    if (pShade && NiIsKindOf(BSShaderProperty, pShade)
+        && (((BSShaderProperty*)pShade)->GetFlag(2) || NiIsKindOf(GeometryDecalShaderProperty, pShade)))
+        BSShaderManager::pRenderer->CalculateBoneMatrices(pSkin, kWorld, false, 3, true);
+}
+#endif
+
 // GLOBAL PC1.2.1 0x00B42CE3 XB1.2.1 ? PC1.2 0x00B9E81B PC1.1 0x00B691B4 PC1.0 0x00B4F534 XB1.0 ?. Name src: OR PDB
 bool BSShaderAccumulator::bInterface;
 
@@ -1496,6 +1611,10 @@ SInt32 BSShaderAccumulator::iCurrentWaterHeight;
 // FUNCTION PC1.2.1 0x007AD270 XB1.2.1 0x826C51F0 PC1.2 0x007BBC10 PC1.1 0x0085CC50 PC1.0 0x0085CB20 XB1.0 ?.
 bool BSShaderAccumulator::RegisterObject(NiGeometry* apGeometry)
 {
+#ifdef VIBLIVION
+    if (WorldSnap::bOn)
+        SnapGeometry(apGeometry);
+#endif
     if (BSShaderAccumulator::bFreezeGeometryBatch && BSShaderAccumulator::bRequestRenderPassesScenegraph)
     {
         if (!NiIsKindOf(NiLines, apGeometry))
@@ -1950,8 +2069,13 @@ void BSShaderAccumulator::FinishAccumulating()
         {
             BSShaderProperty::RenderPass* pkPass = akPassLists[3].GetNext(pkNode);
             m_ppkItems[i] = pkPass->pGeometry;
+#ifdef VIBLIVION
+            const NiBound& kBound = SnapWorldBound(m_ppkItems[i]);
+            m_pfDepths[i] = kBound.m_kCenter.Dot(kDir) - kBound.m_fRadius;
+#else
             float fRadius = m_ppkItems[i]->GetWorldBound().m_fRadius;
             m_pfDepths[i] = m_ppkItems[i]->GetWorldBound().m_kCenter.Dot(kDir) - fRadius;
+#endif
             i++;
         }
         m_iNumItems = i;
@@ -2120,6 +2244,9 @@ void BSShaderAccumulator::FinishAccumulating()
                     pkShader->m_spPixelConstantMap->SortByEnabled();
                 }
                 BSShaderProperty::RenderPass kPass(pkBoundGeometry, (UInt16)uiPass, 0, 0, 0);
+#ifdef VIBLIVION
+                WorldSnap::Live kLive;  // one box geometry, moved to each volume before its draw
+#endif
                 while (pkNode)
                 {
                     ReferenceVolume* pkEntry = ReferenceVolumeList.GetNext(pkNode);
@@ -2384,6 +2511,10 @@ void BSShaderAccumulator::RemoveBoundVolume(UInt32 auiReferenceID)
         ReferenceVolume* pvolume = ReferenceVolumeList.GetNext(pNode);
         if (pvolume && pvolume->m_uiKey == auiReferenceID)
         {
+#ifdef VIBLIVION
+            RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread's FinishAccumulating walks this list
+            ApplyVolumeUpdates();   // queued updates may point at this volume
+#endif
             delete pvolume;
             ReferenceVolumeList.Remove(pvolume);
             return;

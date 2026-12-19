@@ -1,6 +1,7 @@
 // Repro scripts: see Repro.h for the format.
 #include "Repro.h"
 #include "FpsUnlock.h"
+#include "RenderThread.h"
 #include "BSHavok/bhkWorld.h"
 #include "TESShared/BSTimer.h"
 #include "TESShared/ModelLoader.h"
@@ -659,7 +660,10 @@ void TakeScreenshot(const std::string& akName)
 #ifdef VIBLIVION
     std::string kFile = "Repro_" + akName + (rhi::g_pActiveDevice ? ".png" : ".bmp");
     if (rhi::g_pActiveDevice)
+    {
+        RenderThreadTouch(RT_TOUCH_GENERAL);  // the frame still drawing would take it
         rhi::RequestScreenshot(kFile.c_str());
+    }
     else
         ScreenShot::TakeScreenShot(kFile.c_str());
 #else

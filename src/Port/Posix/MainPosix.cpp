@@ -1,6 +1,7 @@
 // POSIX entry point: indexes Data and runs WinMain with the command line joined as Windows passes it.
 #ifndef _WIN32
 
+#include "AsyncFile.h"
 #include "Port/Win32Compat.h"
 #include "Port/Platform.h"
 #include "RHI/RHI.h"
@@ -9,6 +10,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+void ExitTrace(const char* apText);   // Main.cpp
 
 int WinMain(HINSTANCE hInInstance, HINSTANCE hPrevInstance, LPSTR pCmdLine, int nCmdShow);
 
@@ -36,9 +38,15 @@ int main(int argc, char** argv)
         kCmd += argv[i];
     }
 #ifdef __SWITCH__
-    port::nx::PrepareIni();   // userAppInit (Horizon.cpp) already moved to the SD card home
+    bool bFreshIni = false;   // VIBLIVION_SWITCH_FRESH_INI=1: benchmark on the settings a first start creates
+    for (int i = 1; i < argc; ++i)
+        bFreshIni |= !strcmp(argv[i], "VIBLIVION_SWITCH_FRESH_INI=1");
+    port::nx::PrepareIni(bFreshIni);   // userAppInit (Horizon.cpp) already moved to the SD card home
     // nxlink arguments for testing without the SD card: NAME=value sets the environment, Section:Key=value the ini.
     // +Section:Key=value applies for this run only; %20 in a value is a space, %22 a quote.
+    for (int i = 1; i < argc; ++i)
+        if (!strcmp(argv[i], "VIBLIVION_SWITCH_PRESET_RUN=1"))
+            port::nx::SessionPreset();
     for (int i = 1; i < argc; ++i)
     {
         std::string kArg = argv[i];
@@ -69,9 +77,19 @@ int main(int argc, char** argv)
 #endif
     port::IndexDataFolder();
     int iResult = WinMain(0, 0, &kCmd[0], 1);
+#ifdef __SWITCH__
+    ExitTrace("WinMain returned");
+#endif
+    AsyncShutdown();
     port::ShutdownThreads();
     rhi::ShutdownForExit();
+#ifdef __SWITCH__
+    ExitTrace("threads and renderer down");
+#endif
     port::ShutdownPlatform();
+#ifdef __SWITCH__
+    ExitTrace("platform down");
+#endif
     return iResult;
 }
 

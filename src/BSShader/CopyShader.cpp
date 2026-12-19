@@ -30,6 +30,18 @@
 #include "Gamebryo2.0/CORELIBS/NiMain/NiTPointerAllocator.h"
 #include "Gamebryo2.0/CORELIBS/NiMain/NiTriBasedGeom.h"
 extern NiColorA g_akCopyBlurData[];
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiDX9Renderer/NiDX92DBufferData.h"
+#include "TESShared/Settings/XINISetting.h"
+#include "RHI/RHI.h"
+
+#ifdef __SWITCH__
+// FSR 1 for a scaled scene (Switch only): the image space chain runs at the scene size and EASU + RCAS upscale its
+// result. Read each frame, so the Video menu row takes effect at once.
+SettingT<INISettingCollection> bFSR("bFSR:Display", false);
+SettingT<INISettingCollection> fFSRSharpness("fFSRSharpness:Display", 0.2f);   // stops: 0 sharpest
+#endif
+#endif
 
 // FUNCTION PC1.2.1 0x008048C0 XB1.2.1 0x826F1B58 PC1.2 0x00813E30 PC1.1 0x008A1450 PC1.0 0x008A08D0 XB1.0 ?.
 
@@ -583,17 +595,42 @@ void BSImageSpaceRenderer::RenderEffects(NiRenderer* apOwner, BSRenderedTexture*
         pShader = GetNext(kPos);
     }
     NiTListIterator kEnabledPos = kEnabled.GetHeadPos();
+#ifdef VIBLIVION
+    NiRenderTargetGroup* pBack = apOwner->GetDefaultRenderTargetGroup();
+    // Not kept (no 0x20): adaptive resolution changes the size, and the pool frees sizes no longer borrowed.
+    BSRenderedTexture* pFsr = 0;
+    UInt32 uiSceneW = apSource ? apSource->GetWidth() : 0, uiSceneH = apSource ? apSource->GetHeight() : 0;
+    // Only a chain drawn to the screen: the menu background passes its own texture as the target.
+#ifdef __SWITCH__
+    if (bFSR.uValue.b && !apTarget && rhi::g_pActiveDevice && pBack && uiSceneW && uiSceneW < pBack->GetWidth(0))
+        pFsr = BSShaderManager::pTextureManager->BorrowRenderedTexture(apOwner, uiSceneW, uiSceneH, 0x06, 0, 0);
+#endif
+    bool bToBack = !pFsr;
+    BSRenderedTexture*& rLast = pFsr ? pFsr : apTarget;
+#else
+    bool bToBack = true;
+    BSRenderedTexture*& rLast = apTarget;
+#endif
     if (!kEnabledPos)
     {
         if (pCopyShader)
         {
             spQuad->SetShader(pCopyShader);
             pCopyShader->SetupGeometry(spQuad);
+#ifdef VIBLIVION
+            pCopyShader->Render(spQuad, &apSource, &rLast, bToBack);
+#else
             pCopyShader->Render(spQuad, &apSource, &apTarget, true);
+#endif
         }
     }
     else
     {
+#ifdef VIBLIVION
+        if (pFsr)
+            m_spTexture = BSShaderManager::pTextureManager->BorrowRenderedTexture(apOwner, uiSceneW, uiSceneH, 0x06, 0, 0);
+        else
+#endif
         m_spTexture = BSShaderManager::pTextureManager->BorrowRenderedTexture(apOwner, BSTextureManager::TEX_IMAGESPACE_SWAP);
         BSRenderedTexture* pSource = apSource;
         BSRenderedTexture* pTemp = m_spTexture;
@@ -604,7 +641,11 @@ void BSImageSpaceRenderer::RenderEffects(NiRenderer* apOwner, BSRenderedTexture*
             pShader->SetupGeometry(spQuad);
             bool bLast = kEnabledPos == 0;
             if (pSource)
+#ifdef VIBLIVION
+                pShader->Render(spQuad, &pSource, bLast ? &rLast : &pTemp, bLast && bToBack);
+#else
                 pShader->Render(spQuad, &pSource, bLast ? &apTarget : &pTemp, bLast);
+#endif
             BSRenderedTexture* pSwap = pSource;
             pSource = pTemp;
             pTemp = pSwap;
@@ -612,6 +653,15 @@ void BSImageSpaceRenderer::RenderEffects(NiRenderer* apOwner, BSRenderedTexture*
         }
         BSShaderManager::pTextureManager->ReturnRenderedTexture(m_spTexture);
     }
+#if defined(VIBLIVION) && defined(__SWITCH__)
+    if (pFsr)
+    {
+        NiDX92DBufferData* pSrc = (NiDX92DBufferData*)pFsr->GetTexture()->GetBuffer()->GetRendererData();
+        NiDX92DBufferData* pDst = (NiDX92DBufferData*)pBack->GetBufferRendererData(0);
+        rhi::g_pActiveDevice->FsrUpscale(pSrc->GetSurface(), pDst->GetSurface(), fFSRSharpness.uValue.f);
+        BSShaderManager::pTextureManager->ReturnRenderedTexture(pFsr);
+    }
+#endif
     spQuad->m_spShader = 0;
 }
 

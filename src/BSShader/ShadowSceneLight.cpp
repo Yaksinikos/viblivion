@@ -1,5 +1,8 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/shadowscenelight.cpp).
 #include "BSShader/ImageSpaceManager.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "BSShader/BSRenderedTexture.h"
 #include "BSShader/BSShader.h"
 #include "BSShader/BSShaderAccumulator.h"
@@ -151,6 +154,9 @@ UInt8 GetCurrentAccumulationHint()
 // FUNCTION PC1.2.1 0x007D21F0 XB1.2.1 0x826ED038 PC1.2 0x007E11F0 PC1.1 0x00867580 PC1.0 0x008673A0 XB1.0 ?.
 void ShadowSceneLight::RemoveAllTriShapes()
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks the lit geometry and their light lists
+#endif
     NiTListIterator kPos = lGeomList.GetHeadPos();
     while (kPos)
     {
@@ -757,6 +763,9 @@ template <> inline void NiTListBase<NiTPointerAllocator<unsigned int>, NiPointer
 // FUNCTION PC1.2.1 0x007D5790 XB1.2.1 0x826F0548 PC1.2 0x007E4820 PC1.1 0x0086AA40 PC1.0 0x0086A870 XB1.0 ?.
 void ShadowSceneLight::AddTriGeom(NiAVObject* apTriGeom)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks the lit geometry and their light lists
+#endif
     NiGeometry* pView = (NiGeometry*)apTriGeom;
     bool bNoShader;
     bNoShader = (GetDefaultShader((NiGeometry*)apTriGeom) && pView->GetPropertyState() != 0) ? false : true;
@@ -1200,6 +1209,9 @@ void ShadowSceneLight::RemoveUnusedGeom()
 // FUNCTION PC1.2.1 0x007D6940 XB1.2.1 0x826F11C0 PC1.2 0x007E58F0 PC1.1 0x0086BB70 PC1.0 0x0086B9A0 XB1.0 ?.
 void ShadowSceneLight::RemoveTriGeom(NiAVObject* apTriGeom)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks the lit geometry and their light lists
+#endif
     NiAVObject* pObject = apTriGeom;
     BSShaderProperty* pProperty = (BSShaderProperty*)pObject->GetProperty(NiProperty::SHADE);
     if (pProperty)

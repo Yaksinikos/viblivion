@@ -760,9 +760,18 @@ public:
     void AddToTable(char* apText, SInt32 aiIndex);
 
     // GLOBAL PC1.2.1 0x00B3AF10 XB1.2.1 ? PC1.2 0x00B3AF10 PC1.1 0x00AFACC0 PC1.0 0x00AE1770 XB1.0 ?. Name src: OR PDB
+#ifdef VIBLIVION
+    // Per thread: the render thread updates tile values while main does, and a shared count drifts below zero.
+    static thread_local Value* pLoopDetector[100];
+#else
     static Value* pLoopDetector[100];
+#endif
     // GLOBAL PC1.2.1 0x00B3B0AC XB1.2.1 ? PC1.2 0x00B3B0AC PC1.1 0x00AFB65C PC1.0 0x00AE210C XB1.0 ?. Name src: OR PDB
+#ifdef VIBLIVION
+    static thread_local SInt32 iLoopDetectorEnd;
+#else
     static SInt32 iLoopDetectorEnd;
+#endif
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     static void DecLoop() { pLoopDetector[--iLoopDetectorEnd] = 0; }

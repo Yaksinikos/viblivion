@@ -1,4 +1,8 @@
 // File src: Gamebryo 1.2.2.6 (CoreLibs/NiDX9Renderer/NiD3DPass.cpp).
+#ifdef VIBLIVION
+#include "FpsUnlockRepack.h"
+#include "RHI/RHI.h"
+#endif
 #include <assert.h>
 #include "BSShader/BlurShader.h"
 #include "BSShader/BSRenderedTexture.h"
@@ -308,6 +312,28 @@ UInt32 NiD3DPass::SetupShaderPrograms(NiGeometry* pkGeometry, const NiSkinInstan
     return 0;
 }
 
+#ifdef VIBLIVION
+namespace
+{
+    // Pass cache: consecutive draws through one pass mostly rebuild the stage, sampler and texture state that is
+    // already there. When the pass is the one configured last and the API-side stage state has not changed since
+    // (rhi::g_uiStageGen), only stages whose texture or stage group differs are configured again. A group's sampler
+    // and stage values change (SetClampMode, SetFilterMode) before they reach the API, so each stage's group stamp is
+    // kept too. Passes with texture transforms are never cached: their matrices can come from per-draw globals.
+    struct PassCache
+    {
+        const void* pkPass;
+        UInt32 uiGen;
+        unsigned int uiStages;   // configured stages; DisableStage ran on this one
+        UInt32 uiRet;
+        const void* apkStage[8];
+        const void* apkTex[8];
+        const void* apkGroup[8];
+        UInt32 auiGroupStamp[8];
+    } s_kPassCache;
+}
+#endif
+
 // Name src: Gamebryo 1.2.2.6. Args & locals src: Gamebryo 2.3.0.1. Body src: Gamebryo 2.3.0.1 (verbatim).
 // FUNCTION PC1.2.1 0x0075FD90 XB1.2.1 0x825B2978 PC1.2 0x00898BB0 PC1.1 0x006C4780 PC1.0 0x006C4660 XB1.0 ?.
 UInt32 NiD3DPass::SetupRenderingPass(NiGeometry* pkGeometry, const NiSkinInstance* pkSkin, NiGeometryBufferData* pkBuffData, const NiPropertyState* pkState, const NiDynamicEffectState* pkEffects, void* kWorld, void* kWorldBound, UInt32 uiPass)
@@ -330,6 +356,41 @@ UInt32 NiD3DPass::SetupRenderingPass(NiGeometry* pkGeometry, const NiSkinInstanc
         NiD3DError kErr = m_pkRenderStateGroup->SetRenderStates();
     }
 
+#ifdef VIBLIVION
+    if (FpsUnlock::bOptPassCache)
+    {
+        PassCache& k = s_kPassCache;
+        bool bHit = k.pkPass == this && k.uiGen == rhi::g_uiStageGen;
+        // The full run stops at the first null stage: a stage added after the cached ones is a miss.
+        if (bHit && k.uiStages < m_kStages.GetSize())
+            bHit = m_kStages.GetAt(k.uiStages) == 0;
+        for (unsigned int i = 0; bHit && i < k.uiStages; i++)
+        {
+            NiD3DTextureStage* pkStage = m_kStages.GetAt(i);
+            bHit = pkStage == k.apkStage[i] && !pkStage->m_bTextureTransform;
+        }
+        if (bHit)
+        {
+            for (unsigned int i = 0; i < k.uiStages; i++)
+            {
+                NiD3DTextureStage* pkStage = m_kStages.GetAt(i);
+                NiD3DTextureStageGroup* pkGroup = pkStage->m_pkTextureStageGroup;
+                if (pkStage->m_pkTexture != k.apkTex[i] || pkGroup != k.apkGroup[i] ||
+                    pkGroup->ChangeStamp() != k.auiGroupStamp[i] || !pkStage->BoundIsCurrent())
+                {
+                    const UInt32 uiStageRet = pkStage->ConfigureStage();
+                    if (i + 1 == k.uiStages)
+                        k.uiRet = uiStageRet;
+                    k.apkTex[i] = pkStage->m_pkTexture;
+                    k.apkGroup[i] = pkGroup;
+                    k.auiGroupStamp[i] = pkGroup->ChangeStamp();
+                }
+            }
+            k.uiGen = rhi::g_uiStageGen;
+            return k.uiRet;
+        }
+    }
+#endif
     // Configure the stages and render states for this pass.
     unsigned int uiNumStages = m_kStages.GetSize();
     unsigned int ui = 0;
@@ -351,6 +412,32 @@ UInt32 NiD3DPass::SetupRenderingPass(NiGeometry* pkGeometry, const NiSkinInstanc
     if (ui < ms_uiMaxSamplers)
         NiD3DTextureStage::DisableStage(ui);
 #endif  //#if !defined(_XENON)
+#ifdef VIBLIVION
+    if (FpsUnlock::bOptPassCache)
+    {
+        // Fill the cache from this full run, unless a stage uses a texture transform or there are more than 8.
+        PassCache& k = s_kPassCache;
+        k.pkPass = 0;
+        bool bOk = ui <= 8;
+        for (unsigned int i = 0; bOk && i < ui; i++)
+            bOk = !m_kStages.GetAt(i)->m_bTextureTransform;
+        if (bOk)
+        {
+            k.pkPass = this;
+            k.uiGen = rhi::g_uiStageGen;
+            k.uiStages = ui;
+            k.uiRet = uiRet;
+            for (unsigned int i = 0; i < ui; i++)
+            {
+                NiD3DTextureStage* pkStage = m_kStages.GetAt(i);
+                k.apkStage[i] = pkStage;
+                k.apkTex[i] = pkStage->m_pkTexture;
+                k.apkGroup[i] = pkStage->m_pkTextureStageGroup;
+                k.auiGroupStamp[i] = pkStage->m_pkTextureStageGroup->ChangeStamp();
+            }
+        }
+    }
+#endif
 
     return uiRet;
 }

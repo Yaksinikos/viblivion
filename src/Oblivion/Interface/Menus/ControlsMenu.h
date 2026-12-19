@@ -98,7 +98,7 @@ public:
     // B back, X binding page or clear, Y defaults, d-pad walks the table; a waiting pad cell takes the press.
     virtual bool DoGamepad(Interface::enumGamepadButtons aeButton, float afValue);
     // One table row per action: keyboard and mouse cell (id action + CELL_KEYS), pad cell (action + CELL_PAD).
-    enum { CELL_KEYS = 0xE, CELL_PAD = 0x40, CELL_END = CELL_PAD + 0x1D };
+    enum { CELL_KEYS = 0xE, CELL_PAD = 0x40 };
     void RefreshBindings();
     // The binding page's DoIdle: a waiting cell takes its device's next press; Delete clears the cell under the mouse.
     void IdleBindings();

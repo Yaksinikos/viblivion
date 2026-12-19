@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/Oblivion/Interface/Menus/HUDMainMenu.cpp).
 #include "BSHavok/bhkBlendController.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #ifdef VIBLIVION_OBSE
 #include "OBSE/Hooks.h"
 #endif
@@ -355,6 +358,9 @@ SInt32 HUDMainMenu::SortFunc(ActiveEffect* apA, ActiveEffect* apB)
 // FUNCTION PC1.2.1 0x005A64B0 XB1.2.1 0x823146A8 PC1.2 0x005A6380 PC1.1 0x00598BC0 PC1.0 0x00598D80 XB1.0 ?.
 void HUDMainMenu::SetRegionText(const HUDRegionData& aRegionData)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread updates the region tiles this rewrites
+#endif
     Tile* ptile = (Tile*)Tile::GetMenuByClass(Interface::eHUDMainMenu);
     if (!ptile)
         return;
@@ -654,6 +660,19 @@ void HUDMainMenu::DoIdle()
             if (!pitem)
                 break;
             xelem = xelem->m_pkNext;
+#ifdef VIBLIVION
+            // look-ahead over the worldspace's markers: node and marker two on, the next marker's reference
+            if (xelem)
+            {
+                if (BSSimpleList<MAP_MARKER_STRUCT*>* p2 = xelem->m_pkNext)
+                {
+                    VIBLIVION_PREFETCH(p2->m_pkNext);
+                    VIBLIVION_PREFETCH(p2->m_item);
+                }
+                if (xelem->m_item)
+                    VIBLIVION_PREFETCH(xelem->m_item->pRef);
+            }
+#endif
             if (pitem->pRef->GetDisabled())
                 continue;
             float* pLoc = ((float*)&pitem->pRef->GetLocationOnReference());
@@ -970,6 +989,74 @@ void HUDMainMenu::UpdateWeaponStatus(SInt32 aiWeaponEquipped)
     }
 }
 
+#ifdef VIBLIVION
+// The head effect's remaining time, set on its icon every frame. While the render thread draws the HUD, main holds it
+// here (latest per icon) and RenderThreadSync applies it once the render thread is done: a wait every frame would
+// cost the whole overlap whenever an effect is up.
+struct HUDIconPending
+{
+    Tile* pTile;
+    float fRemaining;   // -1: disease, no time bar
+    float fPct;
+};
+static HUDIconPending s_akIconPending[8];   // activeFX holds 8 icons at most
+static UInt32 s_uiIconPending;
+
+static void HUDApplyIconTime(Tile* apTile, float afRemaining, float afPct)
+{
+    apTile->Set(Tile::eUser1, afRemaining);
+    if (afRemaining < 0.0f)
+        return;
+    Tile3D* p3D = dynamic_cast<Tile3D*>(Tile::SearchForTileByID(apTile, 0x11));
+    if (!p3D)
+        return;
+    // a new icon's model can be without its sequence yet
+    NiControllerSequence* pSeq = p3D->GetCurrentSequence();
+    if (pSeq && pSeq->GetArraySize() && pSeq->GetControllerAt(0))
+        p3D->SetTime((1.0f - afPct) * pSeq->GetControllerAt(0)->GetEndKeyTime());
+}
+
+// Main, the render thread idle: icons removed since are skipped.
+void HUDApplyIconPending()
+{
+    UInt32 uiCount = s_uiIconPending;
+    s_uiIconPending = 0;
+    if (!uiCount)
+        return;
+    Tile* pMenuTile = Tile::GetMenuByClass(Interface::eHUDMainMenu);
+    HUDMainMenu* pHud = pMenuTile ? (HUDMainMenu*)pMenuTile->GetMenu() : 0;
+    if (!pHud)
+        return;
+    for (UInt32 i = 0; i < uiCount; i++)
+    {
+        for (UInt32 j = 0; j < pHud->activeFX.m_uiSize; j++)
+        {
+            if (pHud->activeFX[j] && pHud->activeFX[j]->pTile == s_akIconPending[i].pTile)
+            {
+                HUDApplyIconTime(s_akIconPending[i].pTile, s_akIconPending[i].fRemaining, s_akIconPending[i].fPct);
+                break;
+            }
+        }
+    }
+}
+
+static void HUDHoldIconTime(Tile* apTile, float afRemaining, float afPct)
+{
+    UInt32 i = 0;
+    while (i < s_uiIconPending && s_akIconPending[i].pTile != apTile)
+        i++;
+    if (i == s_uiIconPending)
+    {
+        if (i == 8)
+            return;
+        s_uiIconPending++;
+    }
+    s_akIconPending[i].pTile = apTile;
+    s_akIconPending[i].fRemaining = afRemaining;
+    s_akIconPending[i].fPct = afPct;
+}
+#endif
+
 // Adds or removes an active effect on the HUD effect icons.
 // Name & args src: OR PDB.
 // FUNCTION PC1.2.1 0x005A7CD0 XB1.2.1 0x82314098 PC1.2 0x005A7B70 PC1.1 0x00599230 PC1.0 0x005993F0 XB1.0 ?.
@@ -995,6 +1082,9 @@ void HUDMainMenu::UpdateActiveEffectIconList(ActiveEffect* apEffect, bool abDele
     {
         if (uiIndex < activeFX.m_uiSize)
         {
+#ifdef VIBLIVION
+            RenderThreadTouch(RT_TOUCH_GENERAL);   // icon set changes: the render thread updates these tiles
+#endif
             activeFX[uiIndex]->pFXList->Remove(apEffect);
             if (activeFX[uiIndex]->pFXList->IsEmpty())
             {
@@ -1008,6 +1098,9 @@ void HUDMainMenu::UpdateActiveEffectIconList(ActiveEffect* apEffect, bool abDele
     {
         if (uiIndex >= 8)
             return;
+#ifdef VIBLIVION
+        RenderThreadTouch(RT_TOUCH_GENERAL);
+#endif
         HUDEffectIcon* pNewIcon = new HUDEffectIcon;
         pNewIcon->pFXList = new BSSimpleList<ActiveEffect*>;
         pNewIcon->pTile = RenderTemplate(pActiveFXIcons, "icon_template", 0);
@@ -1023,6 +1116,21 @@ void HUDMainMenu::UpdateActiveEffectIconList(ActiveEffect* apEffect, bool abDele
         activeFX[uiIndex]->pFXList->Insert(apEffect, HUDMainMenu::SortFunc);
     if (apEffect != activeFX[uiIndex]->pFXList->m_item)
         return;
+#ifdef VIBLIVION
+    {
+        float fremaining = -1.0f;
+        float fpct = 0.0f;
+        if (apEffect->GetSpell()->GetSpellType() != MagicSystem::DISEASE)
+        {
+            fremaining = apEffect->GetDuration() - apEffect->GetElapsedTime();
+            fpct = fremaining / apEffect->GetDuration();
+        }
+        if (RenderThreadBusyOnMain())
+            HUDHoldIconTime(activeFX[uiIndex]->pTile, fremaining, fpct);
+        else
+            HUDApplyIconTime(activeFX[uiIndex]->pTile, fremaining, fpct);
+    }
+#else
     if (apEffect->GetSpell()->GetSpellType() == MagicSystem::DISEASE)
     {
         activeFX[uiIndex]->pTile->Set(Tile::eUser1, -1.0f);
@@ -1037,6 +1145,7 @@ void HUDMainMenu::UpdateActiveEffectIconList(ActiveEffect* apEffect, bool abDele
         float fpct = fremaining / fDuration;
         p3D->SetTime((1.0f - fpct) * p3D->GetCurrentSequence()->GetControllerAt(0)->GetEndKeyTime());
     }
+#endif
 }
 
 void (Error)(const char* format, ...);

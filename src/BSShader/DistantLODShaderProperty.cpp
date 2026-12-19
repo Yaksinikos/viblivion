@@ -335,6 +335,7 @@ template class NiTPointerMap<unsigned int,NiPointer<DistantLODShaderProperty::Ca
 #include "TESShared/TESWorldSpace.h"
 #include "TESShared/ThreadSafeStructures.h"
 #ifdef VIBLIVION
+#include "RenderThread.h"
 #include <unordered_map>
 #include <vector>
 // Cell key -> cached entries with instances there; RemoveCachedTerrainChunk used to scan every entry per cell.
@@ -493,6 +494,9 @@ extern NiNode* g_pkLODTreeParent;
 // FUNCTION PC1.2.1 0x007B3DB0 XB1.2.1 0x826EC9B8 PC1.2 0x007C2820 PC1.1 0x0084E6F0 PC1.0 0x00857B90 XB1.0 ?.
 void DistantLODShaderProperty::RemoveAllDistantLOD()
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GRASS_WATER);   // the render thread draws the groups this frees
+#endif
     NiTMapIterator pPos = g_kCachedDistantLODMap.GetFirstPos();
     DistantLODShaderProperty::CachedDistantLOD* pEntry = 0;
     UInt32 uiKey;
@@ -530,6 +534,8 @@ inline UInt32 NiTPointerListBase<DFALL<UInt32>, UInt32>::Remove(const UInt32& el
 void RemoveCachedTerrainChunk(UInt32 auiKey)
 {
 #ifdef VIBLIVION
+    // before the find too: the callers (GridDistantArray) go on to detach the cell's LOD node; per cell detach only
+    RenderThreadTouch(RT_TOUCH_GRASS_WATER);   // the render thread draws the groups this frees
     std::unordered_map<UInt32, std::vector<DistantLODShaderProperty::CachedDistantLOD*> >::iterator it =
         g_kDistantLODByCell.find(auiKey);
     if (it == g_kDistantLODByCell.end())
@@ -590,6 +596,9 @@ void RemoveCachedTerrainChunk(UInt32 auiKey)
 // FUNCTION PC1.2.1 0x007B3BE0 XB1.2.1 0x826EC788 PC1.2 0x007C2650 PC1.1 0x0084E940 PC1.0 0x00857DE0 XB1.0 ?.
 UInt16 DistantLODShaderProperty::GetDistantLODGroup(DistantLODShaderProperty::DistantLODParam* apDistantLODParam, UInt32 aiCellChunk, DistantLODGroup** apDistantLODGroup, NiAVObject* apDistantLODNode)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GRASS_WATER);   // the render thread draws the groups this changes
+#endif
     SInt32 iGrid = ini_iDistantLODGroupWidth_DistantLOD.uValue.i;
     UInt32 uiCell;
     if (iGrid <= 1)
@@ -644,6 +653,9 @@ template <> void NiTPointerListBase<DFALL<UInt32>, UInt32>::AddTail(const UInt32
 void DistantLODShaderProperty::AddDistantLOD(UInt32 aiCellChunk, UInt32 aiCellKey, NiNode* apDistantLODNode, DistantLODParam* apDistantLODParam,
     NiPoint3* apPositions, float* afColors, UInt16 aiNumPositions)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GRASS_WATER);   // the render thread draws the groups this changes
+#endif
     g_iDistantLODVertexUsed += aiNumPositions;
     SInt32 i = 0;
     UInt32 uiIndex = 0;

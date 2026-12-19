@@ -89,6 +89,8 @@ protected:
     // renewed on every change to the group's states
     UInt32 m_uiTes4Stamp = 0;
     void Touch();
+public:
+    UInt32 ChangeStamp() const { return m_uiTes4Stamp; }
 #endif
 
 public:

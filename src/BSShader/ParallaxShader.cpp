@@ -1,5 +1,8 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/parallaxshader.cpp).
 #include "Gamebryo2.0/CORELIBS/NiDX9Renderer/NiD3DTextureStageGroup.h"
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#endif
 #include "BSShader/BlurShader.h"
 #include "BSShader/BlurShader_P20.h"
 #include "BSShader/BoltShader.h"
@@ -27,6 +30,16 @@
 #include "BSShader/DistantLODGroup.h"
 #include "BSShader/BSTextureManager.h"
 #include "BSShader/BSBatchRenderer.h"
+#ifdef VIBLIVION
+#include "BSShader/LandFuseShader.h"
+#include "FpsUnlock.h"
+#include <vector>
+namespace
+{
+bool LandFuseUsable();
+bool LandFusePointUsable();
+}
+#endif
 #include "BSShader/BSShaderManager.h"
 #include "BSShader/ShaderBuffer.h"
 #include "BSShader/ShadowLightShader.h"
@@ -2542,11 +2555,19 @@ void BSBatchRenderer::RenderGeometryPass(NiGeometry* apGeometry, NiD3DShader* ap
         NiD3DTextureStage::DisableStage(i);
     if (apPass->m_spPixelShader && apShader->m_spPixelConstantMap)
     {
+#ifdef VIBLIVION
+        apShader->m_spPixelConstantMap->SetShaderConstants(apPass->m_spPixelShader, apGeometry, 0, 0, (NiGeometryBufferData*)pRendererData, ((NiGeometry*)apGeometry)->GetPropertyState(), ((NiGeometry*)apGeometry)->GetEffectState(), &SnapWorld(apGeometry), &SnapWorldBound(apGeometry), 0, false);
+#else
         apShader->m_spPixelConstantMap->SetShaderConstants(apPass->m_spPixelShader, apGeometry, 0, 0, (NiGeometryBufferData*)pRendererData, ((NiGeometry*)apGeometry)->GetPropertyState(), ((NiGeometry*)apGeometry)->GetEffectState(), &apGeometry->GetWorldTransform(), &apGeometry->GetWorldBound(), 0, false);
+#endif
     }
     if (apPass->m_spVertexShader && apShader->m_spVertexConstantMap)
     {
+#ifdef VIBLIVION
+        apShader->m_spVertexConstantMap->SetShaderConstants(apPass->m_spVertexShader, apGeometry, 0, 0, (NiGeometryBufferData*)pRendererData, ((NiGeometry*)apGeometry)->GetPropertyState(), ((NiGeometry*)apGeometry)->GetEffectState(), &SnapWorld(apGeometry), &SnapWorldBound(apGeometry), 0, false);
+#else
         apShader->m_spVertexConstantMap->SetShaderConstants(apPass->m_spVertexShader, apGeometry, 0, 0, (NiGeometryBufferData*)pRendererData, ((NiGeometry*)apGeometry)->GetPropertyState(), ((NiGeometry*)apGeometry)->GetEffectState(), &apGeometry->GetWorldTransform(), &apGeometry->GetWorldBound(), 0, false);
+#endif
     }
     apGeometry->OnlyRenderImmediate(NiRenderer::GetRenderer());
 }
@@ -2557,6 +2578,14 @@ extern void EnableConstantsForPassKey(UInt16 ausKey);
 // FUNCTION PC1.2.1 0x007F6FC0 XB1.2.1 0x827123F0 PC1.2 0x00806250 PC1.1 0x008B9B40 PC1.0 0x008B9930 XB1.0 ?.
 void BSBatchRenderer::RenderShadowLightPassList(BSTPersistentList<NiTPointerAllocator<unsigned int >, BSShaderProperty::RenderPass * >* apQueue, UInt16 ausPass)
 {
+#ifdef VIBLIVION
+    if ((ausPass == BSSM_LANDAD_A && FpsUnlock::bOptLandFuse && LandFuseUsable())
+        || (ausPass == BSSM_LAND2xDIFF_A && FpsUnlock::bOptLandFusePoint && LandFusePointUsable()))
+    {
+        RenderLandLayerListFused(apQueue, ausPass);
+        return;
+    }
+#endif
     NiRenderer* pRenderer = NiRenderer::GetRenderer();
     bool bLit = false;
     UInt32 uiMaskA = GetVertexConstantMask(ausPass);
@@ -2649,6 +2678,433 @@ void BSBatchRenderer::RenderShadowLightPassList(BSTPersistentList<NiTPointerAllo
     pShader->NextPass();
     ((NiD3DRenderer*)pRenderer)->m_pkD3DRenderState->SetInternalNormalizeNormals(0);
 }
+
+#ifdef VIBLIVION
+namespace
+{
+// LandFuse shaders by layer set, fixed-point target and draw (colour or alpha), built on first use.
+rhi::PixelShader* s_apLandFuseShader[256][2][2];
+// The game's LANDAD_A shader the fused ones copy, and whether its light term is clamped.
+NiD3DPixelShaderHandle s_hLandFuseRetail;
+bool s_bLandFuseUsable, s_bLandFuseLightSat;
+
+void LandFuseRelease(rhi::PixelShader** apShaders, UInt32 auiCount)
+{
+    for (UInt32 i = 0; i < auiCount; i++)
+        if (apShaders[i])
+        {
+            apShaders[i]->Release();
+            apShaders[i] = 0;
+        }
+}
+
+rhi::PixelShader* LandFuseShaderFor(rhi::Device* apDevice, UInt32 auiLayers, bool abSat, bool abAlpha)
+{
+    rhi::PixelShader*& pShader = s_apLandFuseShader[auiLayers][abSat][abAlpha];
+    if (!pShader)
+    {
+        std::vector<UInt32> kCode = LandFuseShader::Build(auiLayers, abSat, abAlpha, s_bLandFuseLightSat);
+        if (FAILED(apDevice->CreatePixelShader((const DWORD*)kCode.data(), &pShader)))
+            pShader = 0;
+    }
+    return pShader;
+}
+
+// Fusion needs the layer pass's shader to be the one LandFuseShader copies; checked once per shader object.
+bool LandFuseUsable()
+{
+    NiD3DPass* pPass = ShadowLightShader::spPass[BSSM_LANDAD_A];
+    NiD3DPixelShaderHandle hShader = pPass && pPass->m_spPixelShader ? pPass->m_spPixelShader->GetShaderHandle() : 0;
+    if (!hShader)
+        return false;
+    if (hShader != s_hLandFuseRetail)
+    {
+        s_hLandFuseRetail = hShader;
+        UINT uiSize = 0;
+        std::vector<UInt32> kCode;
+        if (SUCCEEDED(hShader->GetFunction(0, &uiSize)) && uiSize >= 8)
+        {
+            kCode.resize(uiSize / 4);
+            if (FAILED(hShader->GetFunction(kCode.data(), &uiSize)))
+                kCode.clear();
+        }
+        bool bLightSat = false;
+        s_bLandFuseUsable = !kCode.empty() && LandFuseShader::Retail(kCode.data(), (UInt32)kCode.size(), bLightSat);
+        if (s_bLandFuseUsable && bLightSat != s_bLandFuseLightSat)
+        {
+            // built for the other form: build again
+            s_bLandFuseLightSat = bLightSat;
+            LandFuseRelease(&s_apLandFuseShader[0][0][0], sizeof(s_apLandFuseShader) / sizeof(rhi::PixelShader*));
+        }
+        fprintf(stderr, "LandFuse: layer shader %s%s\n", s_bLandFuseUsable ? "recognised" : "not recognised, layers drawn one by one",
+            s_bLandFuseUsable ? (bLightSat ? " (light term clamped)" : " (light term unclamped)") : "");
+    }
+    return s_bLandFuseUsable;
+}
+
+// LAND2xDIFF_A: the fused shaders repeat the game's own layer shader (LandFuseShader::BuildPoint), by layer set and
+// fixed-point target.
+rhi::PixelShader* s_apLandFusePoint[256][2];
+NiD3DPixelShaderHandle s_hLandFusePointRetail;
+bool s_bLandFusePointUsable;
+std::vector<UInt32> s_kLandFusePointBody;
+
+rhi::PixelShader* LandFusePointShaderFor(rhi::Device* apDevice, UInt32 auiLayers, bool abSat)
+{
+    rhi::PixelShader*& pShader = s_apLandFusePoint[auiLayers][abSat];
+    if (!pShader)
+    {
+        std::vector<UInt32> kCode = LandFuseShader::BuildPoint(s_kLandFusePointBody, auiLayers, abSat);
+        if (FAILED(apDevice->CreatePixelShader((const DWORD*)kCode.data(), &pShader)))
+            pShader = 0;
+    }
+    return pShader;
+}
+
+bool LandFusePointUsable()
+{
+    NiD3DPass* pPass = ShadowLightShader::spPass[BSSM_LAND2xDIFF_A];
+    NiD3DPixelShaderHandle hShader = pPass && pPass->m_spPixelShader ? pPass->m_spPixelShader->GetShaderHandle() : 0;
+    if (!hShader)
+        return false;
+    if (hShader != s_hLandFusePointRetail)
+    {
+        s_hLandFusePointRetail = hShader;
+        UINT uiSize = 0;
+        std::vector<UInt32> kCode;
+        if (SUCCEEDED(hShader->GetFunction(0, &uiSize)) && uiSize >= 8)
+        {
+            kCode.resize(uiSize / 4);
+            if (FAILED(hShader->GetFunction(kCode.data(), &uiSize)))
+                kCode.clear();
+        }
+        std::vector<UInt32> kBody;
+        s_bLandFusePointUsable = !kCode.empty() && LandFuseShader::RetailPoint(kCode.data(), (UInt32)kCode.size(), kBody);
+        if (s_bLandFusePointUsable && kBody != s_kLandFusePointBody)
+        {
+            s_kLandFusePointBody = kBody;
+            LandFuseRelease(&s_apLandFusePoint[0][0], sizeof(s_apLandFusePoint) / sizeof(rhi::PixelShader*));
+        }
+        fprintf(stderr, "LandFuse: point layer shader %s\n", s_bLandFusePointUsable ? "recognised" : "not recognised, layers drawn one by one");
+    }
+    return s_bLandFusePointUsable;
+}
+
+// One land chunk's run of layer passes: layer index (1-8, increasing) and the pass's two textures for each. Point
+// light layers also share their three lights.
+struct LandRun
+{
+    NiTexture* apTexture[16];
+    ShadowSceneLight* apLight[3];
+    UInt32 uiLayers, uiCount, uiLast;
+    bool bPoint;
+    void Begin() { uiLayers = uiCount = uiLast = 0; }
+    static ShadowSceneLight* Light(const BSShaderProperty::RenderPass* apItem, UInt32 i)
+    {
+        return i < apItem->ucMaxNumLights ? apItem->ppSceneLights[i] : 0;
+    }
+    bool Fits(const BSShaderProperty::RenderPass* apItem) const
+    {
+        const UInt32 uiIndex = apItem->ucNumLights;
+        if (uiIndex < 1 || uiIndex > 8 || uiIndex <= uiLast)
+            return false;
+        if (bPoint)
+            for (UInt32 i = 0; i < 3; ++i)
+                if (Light(apItem, i) != apLight[i])
+                    return false;
+        return true;
+    }
+    void Add(NiD3DPass* apPass, const BSShaderProperty::RenderPass* apItem)
+    {
+        const UInt32 uiIndex = apItem->ucNumLights;
+        if (!uiCount)
+            for (UInt32 i = 0; i < 3; ++i)
+                apLight[i] = Light(apItem, i);
+        apTexture[2 * uiCount] = apPass->m_kStages.GetAt(0)->GetTexture();
+        apTexture[2 * uiCount + 1] = apPass->m_kStages.GetAt(1)->GetTexture();
+        uiLayers |= uiIndex >= 1 && uiIndex <= 8 ? 1u << (uiIndex - 1) : 0;
+        uiLast = uiIndex;
+        ++uiCount;
+    }
+};
+}
+
+// RenderGeometryPass without the draw (abApplyStates false).
+void BSBatchRenderer::PrepareGeometryPass(NiGeometry* apGeometry, NiD3DShader* apShader, NiD3DPass* apPass)
+{
+    NiGeometryData::RendererData* pRendererData = apGeometry->GetModelData()->GetRendererData();
+    NiD3DRenderer* pRenderer = (NiD3DRenderer*)NiRenderer::GetRenderer();
+    NiD3DRenderState* pRenderState = pRenderer->m_pkD3DRenderState;
+    NiD3DTextureManager* pTextureManager = pRenderer->m_pkTextureManager;
+    UInt32 uiCount = apPass->m_uiStageCount;
+    UInt32 i;
+    for (i = 0; i < uiCount; i++)
+    {
+        NiD3DTextureStage* pStage = apPass->m_kStages.GetAt(i);
+        bool bChanged = pStage && apTextures[i] != pStage->GetTexture();
+        if (bChanged)
+        {
+            apTextures[i] = pStage->GetTexture();
+            if (pStage->GetTexture() != 0)
+            {
+                bool bTextureChanged;
+                bool bMipmap;
+                bool bNonPow2;
+                pRenderState->SetTexture(i, pTextureManager->PrepareTextureForRendering(pStage->GetTexture(), &bTextureChanged, &bMipmap, &bNonPow2));
+            }
+        }
+        else if (!pStage)
+            break;
+    }
+    if (i < NiD3DPass::ms_uiMaxSamplers)
+        NiD3DTextureStage::DisableStage(i);
+    if (apPass->m_spPixelShader && apShader->m_spPixelConstantMap)
+    {
+        apShader->m_spPixelConstantMap->SetShaderConstants(apPass->m_spPixelShader, apGeometry, 0, 0, (NiGeometryBufferData*)pRendererData, ((NiGeometry*)apGeometry)->GetPropertyState(), ((NiGeometry*)apGeometry)->GetEffectState(), &SnapWorld(apGeometry), &SnapWorldBound(apGeometry), 0, false);
+    }
+    if (apPass->m_spVertexShader && apShader->m_spVertexConstantMap)
+    {
+        apShader->m_spVertexConstantMap->SetShaderConstants(apPass->m_spVertexShader, apGeometry, 0, 0, (NiGeometryBufferData*)pRendererData, ((NiGeometry*)apGeometry)->GetPropertyState(), ((NiGeometry*)apGeometry)->GetEffectState(), &SnapWorld(apGeometry), &SnapWorldBound(apGeometry), 0, false);
+    }
+}
+
+// RenderShadowLightPassList for BSSM_LANDAD_A and BSSM_LAND2xDIFF_A. A land chunk queues one pass per texture layer
+// (per group of three point lights for LAND2xDIFF_A), each drawing the whole chunk again with one layer's textures and
+// its weight from the vertex colours; the queue is sorted by geometry, so a chunk's layers come in a row. Each run is
+// drawn once, with every layer's textures bound and a shader that blends the layers as the passes would
+// (LandFuseShader.h); a run of one layer is drawn as retail draws it.
+void BSBatchRenderer::RenderLandLayerListFused(BSTPersistentList<NiTPointerAllocator<unsigned int >, BSShaderProperty::RenderPass * >* apQueue, UInt16 ausPass)
+{
+    NiRenderer* pRenderer = NiRenderer::GetRenderer();
+    NiD3DRenderState* pRS = ((NiD3DRenderer*)pRenderer)->m_pkD3DRenderState;
+    NiD3DTextureManager* pTextureManager = ((NiD3DRenderer*)pRenderer)->m_pkTextureManager;
+    rhi::Device* pDevice = (rhi::Device*)pRS->m_pkD3DDevice;
+    bool bLit = false;
+    UInt32 uiMaskA = GetVertexConstantMask(ausPass);
+    UInt32 uiMaskB = GetPixelConstantMask(ausPass);
+    BSTPersistentList<NiTPointerAllocator<unsigned int >, BSShaderProperty::RenderPass * >::ListItem* pPos = apQueue->pHead;
+    BSShaderProperty::RenderPass* pItem = apQueue->GetNext(pPos);
+    NiGeometry* pGeom = pItem->pGeometry;
+    NiGeometryData* pData = pGeom->GetModelData();
+    NiTransform kWorld = pGeom->GetWorldTransform();
+    NiBound kBound = pGeom->GetWorldBound();
+    NiPropertyState* pState = ((NiGeometry*)pGeom)->GetPropertyState();
+    NiD3DShader* pShader = (NiD3DShader*)pGeom->GetShader();
+    BSShaderProperty* pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
+    g_iShaderMode = ausPass;
+    BSShaderManager::pCurrentRenderPass = pItem;
+    ResetLightSlots();
+    UpdatePassLights(ausPass, pItem, (BSShaderLightingProperty*)pProp, 0);
+    PrepareGeometry(pGeom);
+    NiGeometryData::RendererData* pRendererData = pData->GetRendererData();
+    pShader->PreProcessPipeline(pGeom, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
+    pShader->UpdatePipeline(pGeom, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
+    pShader->FirstPass();
+    NiD3DPass* pPass = pShader->m_spCurrentPass;
+    pShader->SetupRenderingPass(pGeom, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
+    pShader->SetupTransformations(pGeom, 0, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
+    pShader->PrepareGeometryForRendering(pGeom, 0, pRendererData, pState);
+    pShader->SetupShaderPrograms(pGeom, 0, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
+    UInt16 usIndex = NiD3DTextureStageGroup::ms_ausSamplerStateToArrayIndex[D3DSAMP_MIPFILTER];
+    if (usIndex < 5)
+    {
+        UInt32* puiCurrent = &pRS->m_akSamplerStateSettings[1][usIndex].m_uiCurrValue;
+        if (*puiCurrent != 2)
+        {
+            *puiCurrent = 2;
+            NiD3DRenderState::TouchStage(1);
+            pDevice->SetSamplerState(D3DSAMP_ADDRESSU, (D3DSAMPLERSTATETYPE)7, 2);
+        }
+    }
+    // The target decides what the blend clamps: a fixed-point target clamps each layer's colour and weight, and
+    // without alpha there is no alpha to keep.
+    bool bSat = true, bTargetAlpha = true;
+    {
+        rhi::Surface* pTarget = 0;
+        D3DSURFACE_DESC kDesc;
+        if (SUCCEEDED(pDevice->GetRenderTarget(0, &pTarget)) && pTarget)
+        {
+            if (SUCCEEDED(pTarget->GetDesc(&kDesc)))
+            {
+                bSat = !(kDesc.Format >= D3DFMT_R16F && kDesc.Format <= D3DFMT_A32B32G32R32F);
+                bTargetAlpha = kDesc.Format != D3DFMT_X8R8G8B8 && kDesc.Format != D3DFMT_R5G6B5;
+            }
+            pTarget->Release();
+        }
+    }
+    // Samplers 2 and up take the layer textures past the first with the sampler states of 0 and 1; their own states
+    // come back at the end.
+    UInt32 auiSaved[16][14];
+    UInt32 uiStagesUsed = 2;
+    LandRun kRun;
+    kRun.bPoint = ausPass == BSSM_LAND2xDIFF_A;
+    auto Flush = [&](NiGeometry* apGeom) {
+        if (kRun.uiCount < 2)
+        {
+            apGeom->OnlyRenderImmediate(pRenderer);
+            return;
+        }
+        rhi::PixelShader* pColour = kRun.bPoint ? LandFusePointShaderFor(pDevice, kRun.uiLayers, bSat) : LandFuseShaderFor(pDevice, kRun.uiLayers, bSat, false);
+        rhi::PixelShader* pAlpha = !kRun.bPoint && bTargetAlpha && FpsUnlock::bOptLandFuseAlpha ? LandFuseShaderFor(pDevice, kRun.uiLayers, bSat, true) : 0;
+        if (!pColour || (!kRun.bPoint && bTargetAlpha && FpsUnlock::bOptLandFuseAlpha && !pAlpha))
+        {
+            // no shader: the layers one by one, as retail
+            apGeom->OnlyRenderImmediate(pRenderer);
+            return;
+        }
+        UInt32 uiStages = 2 * kRun.uiCount;
+        for (UInt32 s = uiStagesUsed; s < uiStages; ++s)
+        {
+            for (UInt32 t = D3DSAMP_ADDRESSU; t <= D3DSAMP_DMAPOFFSET; ++t)
+            {
+                DWORD dwValue = 0;
+                pDevice->GetSamplerState(s, (D3DSAMPLERSTATETYPE)t, &dwValue);
+                auiSaved[s][t] = dwValue;
+                DWORD dwFrom = 0;
+                if (NiD3DTextureStageGroup::ms_ausSamplerStateToArrayIndex[t] < 5)
+                    pRS->SetSamplerState(s, t, pRS->GetSamplerState(s & 1, t));
+                else if (SUCCEEDED(pDevice->GetSamplerState(s & 1, (D3DSAMPLERSTATETYPE)t, &dwFrom)))
+                    pDevice->SetSamplerState(s, (D3DSAMPLERSTATETYPE)t, dwFrom);
+            }
+        }
+        if (uiStages > uiStagesUsed)
+            uiStagesUsed = uiStages;
+        for (UInt32 s = 0; s < uiStages; ++s)
+        {
+            bool bTextureChanged, bMipmap, bNonPow2;
+            NiTexture* pTexture = kRun.apTexture[s];
+            pRS->SetTexture(s, pTexture ? pTextureManager->PrepareTextureForRendering(pTexture, &bTextureChanged, &bMipmap, &bNonPow2) : 0);
+        }
+        apTextures[0] = kRun.apTexture[0];
+        apTextures[1] = kRun.apTexture[1];
+        NiD3DPixelShaderHandle hShader = pRS->GetPixelShader();
+        if (kRun.bPoint)
+        {
+            // the layers add up: sum a C and sum a^2 with ONE/ONE; no alpha test, as a pixel where every weight is
+            // zero adds nothing
+            UInt32 uiSrc = pRS->GetRenderState(D3DRS_SRCBLEND);
+            UInt32 uiDst = pRS->GetRenderState(D3DRS_DESTBLEND);
+            UInt32 uiTest = pRS->GetRenderState(D3DRS_ALPHATESTENABLE);
+            pRS->SetPixelShader(pColour);
+            pRS->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+            pRS->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            pRS->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+            apGeom->OnlyRenderImmediate(pRenderer);
+            pRS->SetRenderState(D3DRS_SRCBLEND, uiSrc);
+            pRS->SetRenderState(D3DRS_DESTBLEND, uiDst);
+            pRS->SetRenderState(D3DRS_ALPHATESTENABLE, uiTest);
+            pRS->SetPixelShader(hShader);
+            return;
+        }
+        UInt32 uiSeparate = pRS->GetRenderState(D3DRS_SEPARATEALPHABLENDENABLE);
+        UInt32 uiSrcAlpha = pRS->GetRenderState(D3DRS_SRCBLENDALPHA);
+        UInt32 uiDstAlpha = pRS->GetRenderState(D3DRS_DESTBLENDALPHA);
+        pRS->SetPixelShader(pColour);
+        pRS->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
+        pRS->SetRenderState(D3DRS_SRCBLENDALPHA, D3DBLEND_ZERO);
+        pRS->SetRenderState(D3DRS_DESTBLENDALPHA, D3DBLEND_INVSRCALPHA);
+        apGeom->OnlyRenderImmediate(pRenderer);
+        pRS->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, uiSeparate);
+        pRS->SetRenderState(D3DRS_SRCBLENDALPHA, uiSrcAlpha);
+        pRS->SetRenderState(D3DRS_DESTBLENDALPHA, uiDstAlpha);
+        if (pAlpha)
+        {
+            UInt32 uiWrite = pRS->GetRenderState(D3DRS_COLORWRITEENABLE);
+            UInt32 uiSrc = pRS->GetRenderState(D3DRS_SRCBLEND);
+            UInt32 uiDst = pRS->GetRenderState(D3DRS_DESTBLEND);
+            pRS->SetPixelShader(pAlpha);
+            pRS->SetRenderState(D3DRS_COLORWRITEENABLE, 0x8 /* alpha */);
+            pRS->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+            pRS->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            apGeom->OnlyRenderImmediate(pRenderer);
+            pRS->SetRenderState(D3DRS_COLORWRITEENABLE, uiWrite);
+            pRS->SetRenderState(D3DRS_SRCBLEND, uiSrc);
+            pRS->SetRenderState(D3DRS_DESTBLEND, uiDst);
+        }
+        pRS->SetPixelShader(hShader);
+    };
+    kRun.Begin();
+    kRun.Add(pPass, pItem);
+    EnableConstantsForPassKey(ausPass);
+    NiGeometryData* pPrevData = pData;
+    NiGeometry* pPrevGeom = pGeom;
+    memset(apTextures, 0, NiD3DPass::ms_uiMaxTextureBlendStages * sizeof(NiTexture*));
+    apTextures[0] = kRun.apTexture[0];
+    apTextures[1] = kRun.apTexture[1];
+    while (pPos)
+    {
+        BSShaderProperty::RenderPass* pPrevItem = pItem;
+        pItem = apQueue->GetNext(pPos);
+        g_iShaderMode = ausPass;
+        BSShaderManager::pCurrentRenderPass = pItem;
+        pGeom = pItem->pGeometry;
+        pData = pGeom->GetModelData();
+        pState = ((NiGeometry*)pGeom)->GetPropertyState();
+        pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
+        if (pPrevData != pData)
+        {
+            Flush(pPrevGeom);
+            if (bLit)
+            {
+                EnableLightConstantsForPass(ausPass, false, uiMaskA, uiMaskB, (ShadowLightShader*)pShader);
+                bLit = false;
+            }
+            PrepareGeometry(pGeom);
+            pRendererData = pData->GetRendererData();
+            kWorld = pGeom->GetWorldTransform();
+            kBound = pGeom->GetWorldBound();
+            UpdatePassLights(ausPass, pItem, (BSShaderLightingProperty*)pProp, pPrevItem);
+            UpdateLandPipeline(pGeom, ausPass, pState, pProp, (ShadowLightShader*)pShader);
+            pShader->SetupTransformations(pGeom, 0, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
+            pShader->PrepareGeometryForRendering(pGeom, 0, pRendererData, pState);
+            PrepareGeometryPass(pGeom, pShader, pPass);
+            kRun.Begin();
+            kRun.Add(pPass, pItem);
+        }
+        else
+        {
+            if (!bLit)
+            {
+                EnableLightConstantsForPass(ausPass, true, uiMaskA, uiMaskB, (ShadowLightShader*)pShader);
+                bLit = true;
+            }
+            UpdatePassLights(ausPass, pItem, (BSShaderLightingProperty*)pProp, pPrevItem);
+            UpdateLandPipeline(pGeom, ausPass, pState, pProp, (ShadowLightShader*)pShader);
+            if (!kRun.Fits(pItem))
+            {
+                // a layer the run can't take: draw the run so far and start another
+                Flush(pGeom);
+                if (kRun.bPoint)
+                {
+                    D3DXMATRIX kMatrix;
+                    GetInverseTransformMatrix(&kWorld, (float*)&kMatrix);
+                    ((ShadowLightShader*)pShader)->UpdatePointLights(&kMatrix, kWorld.m_fScale, ausPass, pGeom->GetSkinInstance());
+                }
+                PrepareGeometryPass(pGeom, pShader, pPass);
+                kRun.Begin();
+            }
+            kRun.Add(pPass, pItem);
+        }
+        pPrevData = pData;
+        pPrevGeom = pGeom;
+    }
+    Flush(pPrevGeom);
+    for (UInt32 s = 2; s < uiStagesUsed; ++s)
+    {
+        pRS->SetTexture(s, 0);
+        for (UInt32 t = D3DSAMP_ADDRESSU; t <= D3DSAMP_DMAPOFFSET; ++t)
+        {
+            if (NiD3DTextureStageGroup::ms_ausSamplerStateToArrayIndex[t] < 5)
+                pRS->SetSamplerState(s, t, auiSaved[s][t]);
+            else
+                pDevice->SetSamplerState(s, (D3DSAMPLERSTATETYPE)t, auiSaved[s][t]);
+        }
+    }
+    ((BSTPersistentList<NiTPointerAllocator<unsigned int >, BSShaderProperty::RenderPass * >*)apQueue)->RemoveAll();
+    pShader->NextPass();
+    ((NiD3DRenderer*)pRenderer)->m_pkD3DRenderState->SetInternalNormalizeNormals(0);
+}
+#endif
 
 
 // Name src: inferred.

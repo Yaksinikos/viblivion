@@ -177,6 +177,11 @@ void SpeedTreeBranchShader::ReloadShaders()
 float g_afSpeedTreeTreeData[4];
 // GLOBAL PC1.2.1 0x00B467B8 XB1.2.1 0x82A8AED0 PC1.2 0x00BA2338 PC1.1 0x00B6C780 PC1.0 0x00B52AF8 XB1.0 ?. Name src: inferred
 D3DXMATRIX g_akShaderSlotMatrices[4];
+#ifdef VIBLIVION
+// Wind matrices main sets for the next frame: every pass of a tree must see the same ones (blue-white trunks).
+static D3DXMATRIX s_akShaderSlotMatricesNext[4];
+static bool s_bWindMatricesPending;
+#endif
 
 // Name src: FNV PDB.
 // FUNCTION PC1.2.1 0x007F16F0 XB1.2.1 0x8270A558 PC1.2 0x00800950 PC1.1 0x00895A60 PC1.0 0x008957C0 XB1.0 ?.
@@ -807,9 +812,25 @@ bool SpeedTreeShader::SetMatrixRotation(UInt32 aiIndex, float afXRot, float afYR
     D3DXMatrixIdentity(&kMatrix);
     D3DXMatrixRotationYawPitchRoll(&kMatrix, afXRot, afYRot, 0.0f);
     D3DXMatrixTranspose(&kMatrix, &kMatrix);
+#ifdef VIBLIVION
+    s_akShaderSlotMatricesNext[aiIndex] = kMatrix;
+    s_bWindMatricesPending = true;
+#else
     g_akShaderSlotMatrices[aiIndex] = kMatrix;
+#endif
     return true;
 }
+
+#ifdef VIBLIVION
+void SpeedTreeShader::PublishWindMatrices()
+{
+    if (!s_bWindMatricesPending)
+        return;
+    s_bWindMatricesPending = false;
+    for (int i = 0; i < 4; i++)
+        g_akShaderSlotMatrices[i] = s_akShaderSlotMatricesNext[i];
+}
+#endif
 
 // Name src: OR PDB.
 // FUNCTION PC1.2.1 F0x00924E30 XB1.2.1 ? PC1.2 F0x006C07F0 PC1.1 F0x00686C40 PC1.0 F0x007A3C10 XB1.0 ?.

@@ -12,6 +12,7 @@
 #include "TESShared/MenuGameSettings.h"
 #include "Oblivion/Misc/calendar.h"
 #include "Oblivion/Interface/InterfaceManager.h"
+#include "Oblivion/Interface/MenuShortcuts.h"
 #include "Oblivion/Interface/Menus/ContainerMenu.h"
 #include "Oblivion/Interface/Menus/DialogMenu.h"
 #include "Oblivion/Interface/Menus/InventoryMenu.h"
@@ -173,6 +174,11 @@ void ContainerMenu::DoWheelMove(SInt32 aiID, Tile* apTarget)
 // FUNCTION PC1.2.1 0x00598710 XB1.2.1 0x822FFA80 PC1.2 0x00598630 PC1.1 0x0058B300 PC1.0 0x0058B560 XB1.0 ?.
 void ContainerMenu::DoIdle()
 {
+#ifdef VIBLIVION_SDL
+    using MenuShortcuts::Hint;
+    MenuShortcuts::UpdateHints(pMenu, bIsBarter ? (bContainerShown ? Hint::Buy : Hint::Sell)
+                                               : (bContainerShown ? Hint::Take : Hint::Store));
+#endif
     if ((appMain->GetControls()->GetUserAction(UACTN_ACTIVATE, TF_PRESSED) && appMain->GetControls()->cControlMap[0][5] != 0x1C
 #ifdef VIBLIVION_SDL
             && !PAD_UI()   // a pad's Activate is the same button that takes the selected item
@@ -371,8 +377,10 @@ bool g_bGiveAwayConfirm;
 SInt32 ivaluestolen;
 // GLOBAL PC1.2.1 0x00B3B280 XB1.2.1 ? PC1.2 0x00B3B280 PC1.1 0x00AFBCB4 PC1.0 0x00AE270C XB1.0 ?. Name src: OR PDB
 Tile* pBarterTile;
+#ifndef VIBLIVION
 // GLOBAL PC1.2.1 0x00B3B284 XB1.2.1 ? PC1.2 0x00B3B284 PC1.1 0x00AFBCB8 PC1.0 0x00AE2710 XB1.0 ?. Name src: OR PDB
 UInt32 iID;
+#endif
 
 // GLOBAL PC1.2.1 0x00B13E94 XB1.2.1 ? PC1.2 0x00B13E94 PC1.1 0x00AD4950 PC1.0 0x00ABF360 XB1.0 ?. Name src: OR PDB
 SInt32 ContainerMenu::iNumberItemschoose = -1;
@@ -384,10 +392,29 @@ inline void ContainerMenu::ResetQuantities()
     ContainerMenu::iNumberItemschoose = -1;
 }
 
+#ifdef VIBLIVION
+static void ClearBarter()
+{
+    pBarterTile = 0;
+    g_bGiveAwayConfirm = false;
+    bAgreedtobuy = false;
+    ContainerMenu::iNumberItemschoose = -1;
+}
+#endif
+
 // Name src: OR PDB.
 // FUNCTION PC1.2.1 0x00597B10 XB1.2.1 0x822FC9B8 PC1.2 0x00597A70 PC1.1 0x0058A6F0 PC1.0 0x0058A8D0 XB1.0 ?.
 void ContainerMenu::SetAgreedTo()
 {
+#ifdef VIBLIVION // a declined prompt clears the barter state (retail: a declined give-away cost the next sale's Mercantile XP)
+    const bool accepted = Interface::GetMessageMenuResult() == 1;
+    Tile* tile = Tile::GetMenuByClass(Interface::eContainerMenu);
+    ContainerMenu* menu = tile ? dynamic_cast<ContainerMenu*>(tile->GetMenu()) : 0;
+    if (accepted && menu && pBarterTile)
+        menu->FinishBarter(pBarterTile);
+    else
+        ClearBarter();
+#else
     if (Interface::GetMessageMenuResult() == 1)
     {
         bAgreedtobuy = true;
@@ -399,7 +426,18 @@ void ContainerMenu::SetAgreedTo()
     }
     bAgreedtobuy = false;
     ContainerMenu::iNumberItemschoose = -1;
+#endif
 }
+
+#ifdef VIBLIVION
+void ContainerMenu::FinishBarter(Tile* target)
+{
+    bAgreedtobuy = true;
+    DoClick(eItem, target);
+    bBarterWasMade = true;
+    ClearBarter();
+}
+#endif
 
 template <class T> class SettingT;
 class GameSettingCollection;
@@ -651,6 +689,13 @@ void ContainerMenu::DoClick(SInt32 aiID, Tile* apTarget)
                     pPlayer->PlayPickUpSound(pitem->GetItemChangeObject(), true, 0);
             }
             SInt32 icount = 1;
+#ifdef VIBLIVION
+            // QuantityMenu and the barter confirmation both re-enter DoClick with a chosen count.
+            const SInt32 shortcut = !bAgreedtobuy && iNumberItemschoose == -1
+                ? MenuShortcuts::TransferCount(appMain->GetControls(), pitem->GetCount()) : -1;
+            if (shortcut > 0)
+                iNumberItemschoose = shortcut;
+#endif
             if (ContainerMenu::iNumberItemschoose != -1)
                 icount = ContainerMenu::iNumberItemschoose;
             else if (pdest == pPlayer && (TESContainer::IsGold(pitem->pContainerObj) || (!this->bIsBarter && pitem->pContainerObj == pLockpick)))
@@ -669,6 +714,19 @@ void ContainerMenu::DoClick(SInt32 aiID, Tile* apTarget)
                 if (!bAgreedtobuy)
                 {
                     BSStringT<char> message;
+#ifdef VIBLIVION // the give-away flag is set per click (retail left a declined one set); a shortcut skips the prompt
+                    {
+                        const bool buy = psource != pPlayer;
+                        const float unit = pitem->GetValueforMenuCol1(true, pact, buy);
+                        g_bGiveAwayConfirm = !buy && (iNumberItemschoose == -1 ? unit : iNumberItemschoose * unit) < 1.0f;
+                        if (shortcut > 0)
+                        {
+                            delete pitem;
+                            FinishBarter(apTarget);
+                            return;
+                        }
+                    }
+#endif
                     float fvalue;
                     if (psource == pPlayer)
                     {
@@ -703,7 +761,9 @@ void ContainerMenu::DoClick(SInt32 aiID, Tile* apTarget)
                                 sFor.String(), (SInt32)FloorValue(fvalue), sGold.String());
                     }
                     pBarterTile = apTarget;
+#ifndef VIBLIVION
                     iID = 0x33;
+#endif
                     Interface::CreateMessageMenu(message.m_data, ContainerMenu::SetAgreedTo, 1, sYes.uValue.str, sNo.uValue.str, 0);
                     delete pitem;
                     return;
@@ -844,6 +904,9 @@ void ContainerMenu::DoClick(SInt32 aiID, Tile* apTarget)
                     if (pContainer->IsNPC() && !pContainer->IsDead(0) && fweight > 0.0f)
                     {
                         Interface::CreateMessageMenu(sInvalidPickpocket.uValue.str, 0, 1, sOk.uValue.str, 0);
+#ifdef VIBLIVION // retail kept the refused quantity for the next click
+                        ResetQuantities();
+#endif
                         delete pitem;
                         return;
                     }

@@ -91,6 +91,9 @@
 #include "TESShared/FileIO/BSFileLoader.h"
 #include "TESShared/TESNPC.h"
 #endif
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 
 // Specializations defined below, declared before first use (clang).
 template <> FR2MatrixVTC<float> FR2MatrixVTC<float>::operator+(const FR2MatrixVTC<float>& arOther) const;
@@ -392,7 +395,48 @@ void BSFaceGenManager::RefreshMeshFromBaseMorphExtraData(NiTriBasedGeom* apGeom,
     }
     if ((apGeom->GetModelData())->GetVertices())
         (apGeom->GetModelData())->MarkAsChanged(1);
+#ifdef VIBLIVION
+    FaceGenHoldChanged(apGeom->GetModelData());   // the morphs after this write the same vertices this frame
+#endif
 }
+
+#ifdef VIBLIVION
+static NiGeometryData* s_apFaceChanged[256];   // about 6 per head; when full, main waits for the render thread
+static UInt32 s_uiFaceChanged;
+void FaceGenHoldChanged(NiGeometryData* apData)
+{
+    if (!apData || !apData->GetVertices() || apData->GetConsistency() != NiGeometryData::MUTABLE)
+        return;   // retail marks none without vertices; VOLATILE is repacked every draw anyway
+    if (!RenderThreadBusyOnMain())
+    {
+        apData->MarkAsChanged(NiGeometryData::VERTEX_MASK);   // a draw that ended after the write may have cleared it
+        return;
+    }
+    for (UInt32 i = 0; i < s_uiFaceChanged; i++)
+    {
+        if (s_apFaceChanged[i] == apData)
+            return;
+    }
+    if (s_uiFaceChanged == sizeof(s_apFaceChanged) / sizeof(s_apFaceChanged[0]))
+    {
+        RenderThreadTouch(RT_TOUCH_GENERAL);   // the sync marks the held ones
+        apData->MarkAsChanged(NiGeometryData::VERTEX_MASK);
+        return;
+    }
+    apData->IncRefCount();   // a head freed before the sync
+    s_apFaceChanged[s_uiFaceChanged++] = apData;
+}
+void FaceGenApplyChanged()
+{
+    UInt32 uiCount = s_uiFaceChanged;
+    s_uiFaceChanged = 0;
+    for (UInt32 i = 0; i < uiCount; i++)
+    {
+        s_apFaceChanged[i]->MarkAsChanged(NiGeometryData::VERTEX_MASK);
+        s_apFaceChanged[i]->DecRefCount();
+    }
+}
+#endif
 
 // Name & args & locals src: OR PDB.
 // FUNCTION PC1.2.1 0x0054FF60 XB1.2.1 0x822A6ED8 PC1.2 0x005501F0 PC1.1 0x00544820 PC1.0 0x00544EF0 XB1.0 ?.

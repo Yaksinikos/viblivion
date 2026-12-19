@@ -1,5 +1,8 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/lighting30shader.cpp).
 #include "BSShader/BlurShader.h"
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#endif
 #include "BSShader/BlurShader_P20.h"
 #include "BSShader/BoltShader.h"
 #include "BSShader/ImageSpaceManager.h"
@@ -1769,7 +1772,11 @@ UInt32 Lighting30Shader::UpdatePipeline(NiGeometry* apGeometry, const NiSkinInst
     }
     if (iPassType == BSSM_3XENVMAP_EYE)
     {
+#ifdef VIBLIVION
+        NiPoint3 kCenter = SnapWorldBound(apGeometry).GetCenter() - NiRenderer::PosAdjust;
+#else
         NiPoint3 kCenter = apGeometry->GetWorldBound().GetCenter() - NiRenderer::PosAdjust;
+#endif
         Lighting30Shader::pVSConstant[20].r = kCenter.x;
         Lighting30Shader::pVSConstant[20].g = kCenter.y;
         Lighting30Shader::pVSConstant[20].b = kCenter.z;

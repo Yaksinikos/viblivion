@@ -5,6 +5,7 @@
 #include "Oblivion/AI/BaseProcess.h"
 #include "Oblivion/AI/PlayerCharacter.h"
 #include "Oblivion/Interface/InterfaceManager.h"
+#include "Oblivion/Interface/MenuShortcuts.h"
 #include "Oblivion/Interface/Menus/HUDMainMenu.h"
 #include "Oblivion/Interface/Menus/InventoryMenu.h"
 #include "Oblivion/Interface/Menus/MagicMenu.h"
@@ -146,6 +147,9 @@ void InventoryMenu::DoWheelMove(SInt32 aiID, Tile* apTarget)
 // FUNCTION PC1.2.1 0x005AA1B0 XB1.2.1 0x82319610 PC1.2 0x005AA070 PC1.1 0x0059C280 PC1.0 0x0059C360 XB1.0 ?.
 void InventoryMenu::DoIdle()
 {
+#ifdef VIBLIVION_SDL
+    MenuShortcuts::UpdateHints(pMenu, MenuShortcuts::Hint::Drop);
+#endif
     if (!cDelayFocusHide && pFocus)
     {
         this->pFocus->Set(Tile::eVisible, 1.0f);
@@ -275,6 +279,10 @@ void InventoryMenu::DoEnter(SInt32 aiID, Tile* apTarget)
             InterfaceManager::Instance(false, true);
             Tile* menuTile = this->GetMenuTile();
             float fbottom = (float)(InterfaceManager::GetScreenHeight() - menuTile->GetFloat(Tile::eUser12));
+#ifdef VIBLIVION_SDL
+            if (PAD_UI())
+                fbottom += 88.0f; // two more rows above the original floating hints
+#endif
             if (pbook && pbook->GetScroll() && pbook->GetFormEnchanting())
                 Interface::ShowMagicPopupMenu(pbook->GetFormEnchanting(), fMagPopX, apTarget->GetRealY(), fbottom, 0, fdepth);
             else if (penchitem && penchitem->GetFormEnchanting())
@@ -452,8 +460,17 @@ void InventoryMenu::DoClick(SInt32 aiID, Tile* apTarget)
         return;
     {
         NiPoint3 dropPoint = NiPoint3::ZERO;
+#ifdef VIBLIVION // a pending quantity drop is consumed even if refused (retail: the flag could stick and drop on the next click)
+        Controls* controls = appMain->GetControls();
+        // Shift counts once pressed in the menu, as retail's: one held to run does not drop. A pad's Drop sets it too.
+        const bool shift = (InterfaceManager::Instance(false, true)->iModifierKeys & (1 << 2)) != 0;
+        const bool dropping = shift || bDrop;
+        bDrop = false;
+        if (dropping)
+#else
         bool bShift = (InterfaceManager::Instance(false, true)->iModifierKeys & (1 << 2)) != 0;
         if (bShift || InventoryMenu::bDrop)
+#endif
         {
             if (pitem->GetItemChangeObject()->GetQuestObject())
             {
@@ -491,6 +508,21 @@ void InventoryMenu::DoClick(SInt32 aiID, Tile* apTarget)
         }
         if (InventoryMenu::iNumberItemschoose == -1)
         {
+#ifdef VIBLIVION // a failed QuantityMenu no longer leaves the drop flag set
+            const SInt32 stack = pitem->GetCount();
+            const bool ingredient = pitem->GetItemChangeObject()->GetFormType() == INGR_ID;
+            const SInt32 shortcut = dropping ? MenuShortcuts::DropCount(controls, stack) : -1;
+            if (shortcut > 0)
+                iNumberItemschoose = shortcut;
+            else if (shift && stack > 1 && (ingredient || stack >= iInventoryAskQuantityAt.uValue.i))
+            {
+                bDrop = QuantityMenu::Create(iNumberItemschoose, aiID, apTarget, stack, 0);
+                delete pitem;
+                return;
+            }
+            else
+                iNumberItemschoose = dropping || ingredient || stack <= 1 ? 1 : stack;
+#else
             if (pitem->GetCount() > 1)
             {
                 if (pitem->GetItemChangeObject()->GetFormType() == INGR_ID)
@@ -525,9 +557,14 @@ void InventoryMenu::DoClick(SInt32 aiID, Tile* apTarget)
             }
             if (InventoryMenu::iNumberItemschoose == -1)
                 InventoryMenu::iNumberItemschoose = 1;
+#endif
         }
+#ifdef VIBLIVION
+        if (dropping)
+#else
         bool bShift5 = (InterfaceManager::Instance(false, true)->iModifierKeys & (1 << 2)) != 0;
         if (bShift5 || InventoryMenu::bDrop)
+#endif
         {
             if (pitem->pExtraObjectList && pitem->pExtraObjectList->GetItem() && pitem->IsFirstExtraLeveledCreature()
                 && pitem->pExtraObjectList->m_item->GetWorn(false))

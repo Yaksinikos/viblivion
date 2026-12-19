@@ -491,6 +491,10 @@ protected:
     NiPointer<NiCollisionObject> m_spCollisionObject;       // A8. Name src: Gamebryo 1.2.2.6
 
 public:
+#ifdef VIBLIVION
+    // BSShaderAccumulator::RenderPassList look-ahead, prefetch only: the property list's first node.
+    void PrefetchPropertyList() const { VIBLIVION_PREFETCH(m_kPropertyList.m_pkHead); }
+#endif
     // Name src: Gamebryo 1.2.2.6.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     void SetWorldBound(const NiBound& kBound);

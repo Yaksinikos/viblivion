@@ -1,5 +1,8 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/particleshader.cpp).
 #include "BSShader/BlurShader.h"
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#endif
 #include "BSShader/BlurShader_P20.h"
 #include "BSShader/BoltShader.h"
 #include "BSShader/ImageSpaceManager.h"
@@ -203,9 +206,15 @@ UInt32 ParticleShader::UpdatePipeline(NiGeometry* apGeometry, const NiSkinInstan
         fVars[11] = pParticle->ScaleTime2;
         if (pParticle->bWorldspace)
         {
+#ifdef VIBLIVION
+            fVars[12] = SnapWorld(apGeometry).m_Translate.x;
+            fVars[13] = SnapWorld(apGeometry).m_Translate.y;
+            fVars[14] = SnapWorld(apGeometry).m_Translate.z;
+#else
             fVars[12] = apGeometry->GetWorldTranslate().x;
             fVars[13] = apGeometry->GetWorldTranslate().y;
             fVars[14] = apGeometry->GetWorldTranslate().z;
+#endif
         }
         else
         {

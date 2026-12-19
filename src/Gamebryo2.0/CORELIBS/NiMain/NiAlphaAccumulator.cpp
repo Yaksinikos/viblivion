@@ -8,6 +8,9 @@
 #include "Gamebryo2.0/CORELIBS/NiMain/NiGeometry.h"
 #include "Gamebryo2.0/CORELIBS/NiMain/NiPropertyState.h"
 #include "Gamebryo2.0/CORELIBS/NiMain/NiRenderer.h"
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#endif
 #include <intrin.h>
 
 // INIT PC1.2.1 0x00A09F30 XB1.2.1 ? PC1.2 0x00A05F40 PC1.1 0x009DD470 PC1.0 0x009CBE20 XB1.0 ?.
@@ -120,9 +123,15 @@ void NiAlphaAccumulator::Sort()
             NiGeometry*& pkItem = pkPos->m_element;
         pkPos = pkPos->m_pkNext;
             m_ppkItems[i] = pkItem;
+#ifdef VIBLIVION
+            // the drawn frame's bounds: the render thread sorts while main moves the scene
+            const NiBound& kBound = SnapWorldBound(pkItem);
+            m_pfDepths[i] = kViewDir * kBound.m_kCenter - kBound.GetRadius();
+#else
             m_pfDepths[i] =
                 kViewDir * m_ppkItems[i]->GetWorldBound().m_kCenter -
                 m_ppkItems[i]->GetWorldBound().GetRadius();
+#endif
         }
     }
     else
@@ -132,8 +141,12 @@ void NiAlphaAccumulator::Sort()
             NiGeometry*& pkItem = pkPos->m_element;
         pkPos = pkPos->m_pkNext;
             m_ppkItems[i] = pkItem;
+#ifdef VIBLIVION
+            m_pfDepths[i] = SnapWorldBound(pkItem).m_kCenter * kViewDir;
+#else
             m_pfDepths[i] =
                 m_ppkItems[i]->GetWorldBound().m_kCenter * kViewDir;
+#endif
         }
     }
 

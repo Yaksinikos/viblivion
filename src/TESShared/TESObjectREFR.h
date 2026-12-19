@@ -719,6 +719,11 @@ public:
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 0x00422DE0 XB1.2.1 0x8213EA18 PC1.2 F0x008B8BE0 PC1.1 0x0041FB30 PC1.0 0x0041FCA0 XB1.0 ?.
     virtual NiAVObject* Get3D();                                   // 55
+#ifdef VIBLIVION
+    // TESObjectCELL::RunAnimations look-ahead, prefetches only: the loads UpdateAnimation will make, a stage at a
+    // time so each reads only lines an earlier stage fetched (0: base form and 3D node, 1: child array, 2: child 0).
+    void PrefetchAnimation(int aiStage);
+#endif
     // Name & locals src: OR PDB.
     // FUNCTION PC1.2.1 0x004DC360 XB1.2.1 0x8221AF88 PC1.2 0x004DC360 PC1.1 0x004D1A50 PC1.0 0x004D1C50 XB1.0 ?.
     virtual NiPoint3 GetBoundMin();                               // 56

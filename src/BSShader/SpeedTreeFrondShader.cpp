@@ -1,5 +1,8 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/speedtreefrondshader.cpp).
 #include "BSShader/SpeedTreeBranchShader.h"
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#endif
 #include "BSShader/BSShaderManager.h"
 #include "BSShader/BSShaderProperty.h"
 #include "BSShader/TallGrassGroup.h"
@@ -252,7 +255,11 @@ UInt32 SpeedTreeFrondShader::UpdatePipeline(NiGeometry* apGeometry, const NiSkin
         kEye.x = BSShaderLightingProperty::pShaderLightConstants[28].r;
         kEye.y = BSShaderLightingProperty::pShaderLightConstants[28].g;
         kEye.z = BSShaderLightingProperty::pShaderLightConstants[28].b;
+#ifdef VIBLIVION
+        NiPoint3 kDelta = SnapWorld(apGeometry).m_Translate - kEye;
+#else
         NiPoint3 kDelta = apGeometry->GetWorldTranslate() - kEye;
+#endif
         float fDist = kDelta.Length();
         if (fDist > fNear || fDist + arWorldBound.GetRadius() > fNear)
         {

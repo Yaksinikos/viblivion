@@ -8,6 +8,9 @@
 #include "RHI/Vulkan/VkDevice.h"
 #include <chrono>
 #include "RHI/Vulkan/VkPlatform.h"
+#ifdef __SWITCH__
+#include "Port/Switch/SwitchPort.h"
+#endif
 
 namespace rhi
 {
@@ -118,16 +121,27 @@ void VulkanDevice::WorkerMain()
 {
     m_dwWorkerThread = GetCurrentThreadId();
     m_uWorkerKey = ThreadKey();
+#ifdef __SWITCH__
+    port::nx::ProfilerAddThread("rhi worker");
+    port::nx::PinRhiWorker();
+#endif
     for (;;)
     {
         CsChunk* c = 0;
         {
             std::unique_lock<std::mutex> kLock(m_kCsMutex);
             g_pWorkerStage = "idle";
+            int64_t t0 = Ticks();   // waiting for the stream: VkProfile.csv worker_idle_ms
             m_kCsCv.wait(kLock, [this] { return m_bCsStop || !m_kCsQueue.empty(); });
+            m_iWorkerIdleTicks += Ticks() - t0;
             g_pWorkerStage = "recording";
             if (m_kCsQueue.empty())
+            {
+#ifdef __SWITCH__
+                port::nx::ProfilerDropThread();
+#endif
                 return;  // stop requested and everything executed
+            }
             c = m_kCsQueue.front();
             m_kCsQueue.pop_front();
         }
@@ -193,6 +207,7 @@ static void SetRef(T*& rp, T* p)
 
 void VulkanDevice::ApiReset()
 {
+    g_uiStageGen++;
     ApiState& a = m_kApi;
     for (BaseTexture*& p : a.tex)
         SetRef(p, (BaseTexture*)0);
@@ -275,6 +290,7 @@ HRESULT VulkanDevice::SetTexture(DWORD Stage, BaseTexture* pTexture)
         return D3D_OK;
     }
     SetRef(m_kApi.tex[i], pTexture);
+    g_uiStageGen++;
     CsRef<BaseTexture> kRef(pTexture);
     Emit([this, Stage, kRef = std::move(kRef)]() { W_SetTexture(Stage, kRef.p); });
     return D3D_OK;
@@ -302,6 +318,7 @@ HRESULT VulkanDevice::SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE
         return D3D_OK;
     }
     m_kApi.tss[Stage][Type] = Value;
+    g_uiStageGen++;
     Emit([this, Stage, Type, Value]() { W_SetTextureStageState(Stage, Type, Value); });
     return D3D_OK;
 }
@@ -326,6 +343,7 @@ HRESULT VulkanDevice::SetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, D
         return D3D_OK;
     }
     m_kApi.ss[i][Type] = Value;
+    g_uiStageGen++;
     Emit([this, Sampler, Type, Value]() { W_SetSamplerState(Sampler, Type, Value); });
     return D3D_OK;
 }
@@ -350,6 +368,8 @@ HRESULT VulkanDevice::SetTransform(D3DTRANSFORMSTATETYPE State, const D3DMATRIX*
         return D3D_OK;
     }
     m_kApi.tf[State] = *pMatrix;
+    if (State >= D3DTS_TEXTURE0 && State <= D3DTS_TEXTURE7)
+        g_uiStageGen++;
     D3DMATRIX k = *pMatrix;
     Emit([this, State, k]() { W_SetTransform(State, &k); });
     return D3D_OK;
@@ -869,11 +889,20 @@ void VulkanDevice::EndEvent()
     Emit([this]() { W_EndEvent(); });
 }
 
-void VulkanDevice::W_FrameCounters(uint32_t uiStateCalls, uint32_t uiDedupe, int64_t iApiTicks, uint64_t uiApiFrame)
+void VulkanDevice::W_FrameCounters(uint32_t uiStateCalls, uint32_t uiDedupe, int64_t iApiTicks, uint64_t uiApiFrame,
+                                   const MainFrame& kMain)
 {
     m_kProf.stateCalls += uiStateCalls;
     m_kProf.stateTicks += iApiTicks;
     m_kProf.dedupedCalls += uiDedupe;
+    m_kProf.apiFrame = uiApiFrame;
+    m_kProf.mainFrameTicks = kMain.frameTicks;
+    m_kProf.mainThrottleTicks = kMain.throttleTicks;
+    m_kProf.mainCpuNs = kMain.cpuNs;
+    m_kProf.queueDepth = kMain.queueDepth;
+    g_aStatMainThrottle += kMain.throttleTicks;
+    g_aStatMainCpuNs += kMain.cpuNs;
+    g_aStatQueueDepth += kMain.queueDepth;
     m_uiWorkerApiFrame = uiApiFrame;
 }
 
@@ -883,11 +912,32 @@ HRESULT VulkanDevice::Present(const RECT* pSourceRect, const RECT* pDestRect, HW
     (void)pSourceRect, (void)pDestRect, (void)hDestWindowOverride, (void)pDirtyRegion;
     uint32_t uiCalls = m_uiApiStateCalls, uiDedupe = m_uiApiDedupe;
     int64_t iTicks = m_iApiTicks;
+    // The main thread's frame since the last Present (its throttle wait included), and the frames still queued
+    // for the worker as this one is handed over.
+    MainFrame kMain;
+    int64_t tNow = Ticks();
+    uint64_t uiCpu = ThreadCpuNs();
+    if (ThreadKey() != m_uMainPresentKey)  // the render thread took over or handed back: no baseline
+    {
+        m_uMainPresentKey = ThreadKey();
+        m_uiMainCpuNs = 0;
+    }
+    kMain.frameTicks = m_iMainPresentTicks ? tNow - m_iMainPresentTicks : 0;
+    kMain.throttleTicks = m_iMainThrottleLast;
+    kMain.cpuNs = m_uiMainCpuNs && uiCpu > m_uiMainCpuNs ? uiCpu - m_uiMainCpuNs : 0;
+    kMain.queueDepth = m_bCS ? (uint32_t)(m_uiApiFrame - 1 - m_aExecutedApiFrame.load()) : 0;
+    m_iMainPresentTicks = tNow;
+    m_uiMainCpuNs = uiCpu;
+    m_iMainThrottleLast = 0;
     m_uiApiStateCalls = m_uiApiDedupe = 0;
     m_iApiTicks = 0;
     uint64_t uiFrame = m_uiApiFrame;
+    // Taken here: on the worker, a frame queued before the request would write it.
+    const char* pShot = TakeScreenshotRequest();
+    std::string kShot = pShot ? pShot : "";
     Emit([=]() {
-        W_FrameCounters(uiCalls, uiDedupe, iTicks, uiFrame);
+        W_FrameCounters(uiCalls, uiDedupe, iTicks, uiFrame, kMain);
+        m_kShotPath = kShot;
         W_Present(0, 0, 0, 0);
         {
             std::lock_guard<std::mutex> kLock(m_kCsMutex);  // else the waiter can miss the wake-up
@@ -909,6 +959,7 @@ HRESULT VulkanDevice::Present(const RECT* pSourceRect, const RECT* pDestRect, HW
                 (unsigned long long)m_uiApiFrame, (unsigned long long)m_aExecutedApiFrame.load(), m_kCsQueue.size(),
                 g_pWorkerStage.load());
         m_aThrottleTicks += Ticks() - t0;
+        m_iMainThrottleLast = Ticks() - t0;
     }
     return D3D_OK;
 }
@@ -929,4 +980,5 @@ HRESULT VulkanDevice::Reset(D3DPRESENT_PARAMETERS* pParams)
 }
 
 }  // namespace vk
+uint32_t g_uiStageGen;
 }  // namespace rhi

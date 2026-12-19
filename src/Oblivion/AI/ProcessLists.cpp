@@ -286,6 +286,24 @@ void ProcessLists::UpdateLowList(float afDelta, bool abSleeping)
                 break;
             pActor = (Actor*)pNode->m_item;
             pNode = pNode->m_pkNext;
+#ifdef VIBLIVION
+            // look-ahead: the node and actor two on, the next actor's process
+            if (pNode)
+            {
+                if (BSSimpleList<MobileObject*>* p2 = pNode->m_pkNext)
+                {
+                    VIBLIVION_PREFETCH(p2->m_pkNext);
+                    VIBLIVION_PREFETCH(p2->m_item);
+                }
+                if (pNode->m_item)
+                {
+                    VIBLIVION_PREFETCH(pNode->m_item->GetCurrentAIProcess());
+                    // GetRunsInLow reads the base form's flags: a miss per actor otherwise
+                    if (TESForm* pBase = pNode->m_item->GetObjectReference())
+                        VIBLIVION_PREFETCH(static_cast<TESActorBaseData*>((TESActorBase*)pBase));
+                }
+            }
+#endif
             if (!pActor)
                 continue;
             UInt32 uiFlags = pActor->GetFormFlags();

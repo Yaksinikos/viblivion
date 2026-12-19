@@ -1,5 +1,8 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/shadowscenenode.cpp).
 #include "OblivionVersion.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "BSHavok/bhkBlendController.h"
 #include "BSShader/ImageSpaceManager.h"
 #include "BSShader/BSRenderedTexture.h"
@@ -161,6 +164,9 @@ ShadowSceneLight* ShadowSceneNode::GetLight(NiLight* apLight)
 // FUNCTION PC1.2.1 0x007C5F60 XB1.2.1 0x826DA790 PC1.2 0x007D49B0 PC1.1 0x00864B60 PC1.0 0x008648B0 XB1.0 ?.
 void ShadowSceneNode::UpdateQueuedLight(ShadowSceneLight* apSSLight)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks lLightList and the lit geometry lists
+#endif
     if (apSSLight->bCastShadow)
         return;
     bool bCulled = apSSLight->GetLight()->GetBit(1);
@@ -513,6 +519,9 @@ NiPointer<ShadowSceneLight> NiTPointerListBase<NiTPointerAllocator<UInt32>, NiPo
 // FUNCTION PC1.2.1 0x007C77C0 XB1.2.1 0x826DBEE0 PC1.2 0x007D64B0 PC1.1 0x00866530 PC1.0 0x00866310 XB1.0 ?.
 void ShadowSceneNode::RemoveLight(ShadowSceneLight* apLight)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks lLightList and the lit geometry lists
+#endif
     if (apLight)
     {
         NiPointer<ShadowSceneLight> spKey(apLight);
@@ -639,6 +648,14 @@ void ShadowSceneNode::OnVisible(NiCullingProcess& arCuller)
     pAccumulator->m_bClearZEnabled = true;
     NiNode::OnVisible(arCuller);
     pshaderAccum->bDrawOnFinish = true;
+#ifdef VIBLIVION
+    // The scene is culled: main can go on to the next frame.
+    if (g_bRtSceneCull)
+    {
+        g_bRtSceneCull = false;
+        RenderThreadRelease();
+    }
+#endif
     pAccumulator->FinishAccumulating();
     NiRenderer::GetRenderer()->SetSorter(spOld);
 }
@@ -795,6 +812,9 @@ void ShadowSceneNode::UpdateLighting(bool abForceFull, bool abAddLights)
 // FUNCTION PC1.2.1 0x007C7DC0 XB1.2.1 0x826DC590 PC1.2 0x007D6AB0 PC1.1 0x00866C00 PC1.0 0x00866CD0 XB1.0 ?.
 void ShadowSceneNode::RemoveLight(NiLight* apLight)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks lLightList and the lit geometry lists
+#endif
     if (apLight)
     {
         NiTListIterator kPos = lLightList.GetHeadPos();
@@ -871,6 +891,9 @@ void ShadowSceneNode::SetSunLight(NiDirectionalLight* apLight)
 // FUNCTION PC1.2.1 0x007C6AE0 XB1.2.1 0x826DB6F8 PC1.2 0x007D56F0 PC1.1 0x008657C0 PC1.0 0x00865480 XB1.0 ?.
 ShadowSceneLight* ShadowSceneNode::AddLight(NiLight* apLight, bool abDynamic)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks lLightList and the lit geometry lists
+#endif
     ShadowSceneLight* pEntry = GetLight(apLight);
     if (pEntry)
     {
@@ -1098,6 +1121,9 @@ void ShadowLightShader::UpdateSkyConstants(BSShaderPPLightingProperty* apLight, 
 // FUNCTION PC1.2.1 0x007C7050 XB1.2.1 0x826DB8D0 PC1.2 0x007D5C60 PC1.1 0x00865D30 PC1.0 0x008659F0 XB1.0 ?.
 bool ShadowSceneNode::UpdateQueuedObjectLightingList(NiAVObject* apObject, ShadowSceneNode* apSceneNode)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);  // light lists are the render thread's until it is done
+#endif
     if (!apObject)
         return true;
     NiNode* pNode = apObject->IsNode();

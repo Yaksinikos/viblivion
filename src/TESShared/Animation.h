@@ -574,7 +574,18 @@ public:
     // Name src: FNV PDB. Args src: OR PDB.
     // FUNCTION PC1.2.1 0x00473120 XB1.2.1 0x821A09F8 PC1.2 0x00473010 PC1.1 0x0046BF00 PC1.0 0x0046BF90 XB1.0 ?.
     static void ClearControllersInterpolators(NiNode* apObj);
+#ifdef VIBLIVION
+protected:
+    double dTimeRemainder;
+    float fPrevObservedTime;
+    void RebaseAnimationTime(float afNewTime);
+#endif
 };
+#ifdef VIBLIVION
+static const float kBSAppTimeRebaseThreshold = 16384.0f;
+float BSNormalizeRebasedAppTime(float afTime);
+void BSShiftSceneSubtreeAppTime(NiAVObject* apObj, float afOldTime, float afNewTime, NiControllerManager* apExtraMgr = 0);
+#endif
 
 // A loaded animation file.
 // Type location src: inferred.

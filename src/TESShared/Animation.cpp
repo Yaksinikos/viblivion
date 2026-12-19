@@ -555,7 +555,25 @@ Animation::Animation() : spManager(0)
     memset(nextLoops, 0xFF, sizeof(nextLoops));
     m_fAttackSpeed = m_fMoveSpeed = 1.0f;
     pReloadPowerAttacks = 0;
+#ifdef VIBLIVION
+    dTimeRemainder = 0.0;
+    fPrevObservedTime = 0.0f;
+#endif
 }
+#ifdef VIBLIVION
+
+void Animation::RebaseAnimationTime(float afNewTime)
+{
+    if (!_finite(afNewTime))
+        return;
+    float fOldTime = time;
+    if (_finite(fOldTime) && fOldTime != afNewTime)
+        BSShiftSceneSubtreeAppTime(pAnimRoot, fOldTime, afNewTime, (NiControllerManager*)spManager);
+    time = afNewTime;
+    dTimeRemainder = 0.0;
+    fPrevObservedTime = afNewTime;
+}
+#endif
 
 // FUNCTION PC1.2.1 0x00471760 XB1.2.1 ? PC1.2 0x00471670 PC1.1 0x0046D640 PC1.0 0x0046D710 XB1.0 ?.
 AnimSequenceSingle::~AnimSequenceSingle()
@@ -2377,6 +2395,15 @@ void Animation::LoadGame(TESObjectREFR* apRef)
     pSaveLoadGame->LoadGameData(&cSkipUpdate, 1);
     char coccupied;
     pSaveLoadGame->LoadGameData(&coccupied, 1);
+#ifdef VIBLIVION
+    if (!_finite(time) || time < 0.0f || time >= kBSAppTimeRebaseThreshold)
+        RebaseAnimationTime(BSNormalizeRebasedAppTime(time));
+    else
+    {
+        dTimeRemainder = 0.0;
+        fPrevObservedTime = time;
+    }
+#endif
     for (char i = 0; i < 5; ++i)
     {
         if (!(coccupied & (1 << i)))
@@ -3015,6 +3042,15 @@ void Animation::Update(TESObjectREFR* ownerObject, float fSecondsPassed, float f
     NiNode* pRoot = pAnimRoot;
     if (!pRoot)
         return;
+#ifdef VIBLIVION
+    if (forceTime == -1.0f)
+    {
+        if (time != fPrevObservedTime)
+            dTimeRemainder = 0.0;
+        if (!_finite(time) || time < 0.0f || time >= kBSAppTimeRebaseThreshold)
+            RebaseAnimationTime(BSNormalizeRebasedAppTime(time));
+    }
+#endif
     iState = 1;
     movementDelta = NiPoint3::ZERO;
     if (cSkipUpdate == 5)
@@ -3056,10 +3092,30 @@ void Animation::Update(TESObjectREFR* ownerObject, float fSecondsPassed, float f
     if (forceTime != -1.0f)
     {
         time = forceTime;
+#ifdef VIBLIVION
+        dTimeRemainder = 0.0;
+        fPrevObservedTime = forceTime;
+#endif
         pAnimRoot->Update(forceTime, true);
         return;
     }
+#ifdef VIBLIVION
+    if (_finite(fSecondsPassed) && fSecondsPassed > 0.0f)
+    {
+        double dExact = (double)time + (dTimeRemainder + (double)fSecondsPassed);
+        float fNext = (float)dExact;
+        dTimeRemainder = dExact - (double)fNext;
+        time = fNext;
+    }
+    else
+    {
+        time += fSecondsPassed;
+        dTimeRemainder = 0.0;
+    }
+    fPrevObservedTime = time;
+#else
     time += fSecondsPassed;
+#endif
 
     // Action times of the playing sequences.
     for (ANIM_GROUP_SECTION esection = (ANIM_GROUP_SECTION)0; esection < 5; esection = (ANIM_GROUP_SECTION)(esection + 1))

@@ -181,8 +181,10 @@ namespace port
 
     void* GetSDLWindow() { return s_pWindow; }
 
+    void AudioCloseForExit();
     void ShutdownPlatform()
     {
+        AudioCloseForExit();
         if (s_pWindow)
             SDL_DestroyWindow(s_pWindow);
         s_pWindow = 0;

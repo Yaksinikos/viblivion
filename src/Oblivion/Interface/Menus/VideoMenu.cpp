@@ -172,6 +172,9 @@
 #include "TESShared/BSString.h"
 #include "TESShared/BSTempNodeManager.h"
 #include "TESShared/BSTexturePalette.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "TESShared/ExteriorCellLoader.h"
 #include "TESShared/ExtraDataList.h"
 #include "TESShared/FaceGen/BSFaceGenAnimationData.h"
@@ -796,6 +799,10 @@ void TallGrassShaderProperty::RemoveFromCell(SInt32 aiCellX, SInt32 aiCellY)
                 TallGrassGroup* pGroup = pgrass->pLowGrassGroupList.GetNext(pos);
                 if (pGroup && aiCellX == pGroup->iCellCoord[0] && aiCellY == pGroup->iCellCoord[1])
                 {
+#ifdef VIBLIVION
+                    // the render thread reads these groups; here, as short grass distances call this every update
+                    RenderThreadTouch(RT_TOUCH_GRASS_WATER);
+#endif
                     SInt32* plChunks = (SInt32*)pGroup->plTerrainChunkSeed;   // a UInt32 array (TallGrassGroup)
                     SInt32 iCount = pGroup->iInstanceCount;
                     for (SInt32 i = 0; i < iCount; i++)
@@ -872,6 +879,9 @@ extern SettingT<INISettingCollection> uGridDistantCount;
 extern SettingT<INISettingCollection> uGridDistantTreeRange;
 extern SettingT<INISettingCollection> iMinGrassSize;
 extern SettingT<INISettingCollection> bAdaptiveResolution;
+#ifdef __SWITCH__
+extern SettingT<INISettingCollection> bFSR;   // CopyShader.cpp
+#endif
 extern SettingT<INISettingCollection> iUIScale;
 extern SettingT<GameSettingCollection> sNormal;
 
@@ -879,7 +889,7 @@ extern SettingT<GameSettingCollection> sNormal;
 enum PortRow
 {
     ROW_WINDOW, ROW_VSYNC, ROW_FPS, ROW_SCALE, ROW_FOV, ROW_ANISO, ROW_LODRANGE, ROW_GRASS, ROW_SHADOWMAP, ROW_ADAPTIVE,
-    ROW_UISCALE, ROW_SHOW_FPS, ROW_COUNT
+    ROW_UISCALE, ROW_SHOW_FPS, ROW_FSR, ROW_COUNT
 };
 static const SInt32 kiPortFirstID = 49;
 static const SInt32 kiRetailRows = 27;
@@ -888,20 +898,22 @@ struct PortRowInfo
     const char* pName;
     const char* pLabel;
     bool bDesktopOnly;
+    bool bSwitchOnly;
 };
 static const PortRowInfo kaPortRows[ROW_COUNT] = {
-    {"window", "Window Mode", true},
-    {"vsync", "VSync", true},
-    {"fps", "Frame Limit", false},
-    {"scale", "Resolution Scale", false},
-    {"fov", "Field of View", false},
-    {"aniso", "Anisotropy", false},
-    {"lodrange", "LOD Range", false},
-    {"grassdensity", "Grass Density", false},   // "grass" is the retail grass distance row
-    {"shadowmap", "Shadow Map", false},
-    {"adaptive", "Adaptive Res.", false},
-    {"uiscale", "UI Scale", false},
-    {"showfps", "Show FPS", false},
+    {"window", "Window Mode", true, false},
+    {"vsync", "VSync", true, false},
+    {"fps", "Frame Limit", false, false},
+    {"scale", "Resolution Scale", false, false},
+    {"fov", "Field of View", false, false},
+    {"aniso", "Anisotropy", false, false},
+    {"lodrange", "LOD Range", false, false},
+    {"grassdensity", "Grass Density", false, false},   // "grass" is the retail grass distance row
+    {"shadowmap", "Shadow Map", false, false},
+    {"adaptive", "Adaptive Res.", false, false},
+    {"uiscale", "UI Scale", false, false},
+    {"showfps", "Show FPS", false, false},
+    {"fsr", "FSR Upscaling", false, true},
 };
 static const UInt32 kauiFpsSteps[] = {0, 30, 40, 45, 60, 75, 90, 120, 144, 165, 240};
 static const UInt32 kauiScaleSteps[] = {50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100};
@@ -920,7 +932,7 @@ static bool PortRowShown(SInt32 aiRow)
 #ifdef __SWITCH__
     return !kaPortRows[aiRow].bDesktopOnly;   // the console's output is the whole screen, synced to it
 #else
-    return true;
+    return !kaPortRows[aiRow].bSwitchOnly;
 #endif
 }
 
@@ -1020,6 +1032,7 @@ static const VideoRow kaVideoRows[] = {
     {0, 0, ROW_FPS},
     {0, 0, ROW_SHOW_FPS},
     {0, 0, ROW_ADAPTIVE},
+    {0, 0, ROW_FSR},
     {"antialias", "video_antialias_rect", -1},
     {"hdr", "video_hdr_button", -1},
     {"bloom", "video_bloom_button", -1},
@@ -1225,6 +1238,11 @@ void VideoMenu::SetPortRowText()
         case ROW_ADAPTIVE:
             pText = bAdaptiveResolution.uValue.b ? sOnButtonText.uValue.str : sOffButtonText.uValue.str;
             break;
+#ifdef __SWITCH__
+        case ROW_FSR:
+            pText = bFSR.uValue.b ? sOnButtonText.uValue.str : sOffButtonText.uValue.str;
+            break;
+#endif
         case ROW_FOV:
             snprintf(ac, sizeof(ac), "%.0f", SceneGraph::fDefaultFOV.uValue.f);
             break;
@@ -1290,6 +1308,11 @@ bool VideoMenu::DoPortClick(SInt32 aiID)
     case ROW_ADAPTIVE:
         bAdaptiveResolution.uValue.b = !bAdaptiveResolution.uValue.b;
         break;
+#ifdef __SWITCH__
+    case ROW_FSR:
+        bFSR.uValue.b = !bFSR.uValue.b;   // live: CopyShader reads it each frame
+        break;
+#endif
     case ROW_FOV:
         SceneGraph::fDefaultFOV.uValue.f = (float)STEP(kauiFovSteps, (UInt32)(SceneGraph::fDefaultFOV.uValue.f + 0.5f), bUp);
         break;

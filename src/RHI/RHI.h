@@ -282,6 +282,13 @@ public:
 
     // The D3D9 device for D3DX-only development paths (shader compilation from source); 0 on other backends.
 
+    // FSR 1 upscale (EASU, then RCAS at fSharpness stops, 0 sharpest) of a whole surface onto another.
+    virtual HRESULT FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness)
+    {
+        (void)pSrc, (void)pDst, (void)fSharpness;
+        return D3DERR_INVALIDCALL;
+    }
+
     // Named GPU work ranges (D3DPERF events / Vulkan debug labels and profiler passes). Nestable.
     virtual void BeginEvent(const char* pName) { (void)pName; }
     virtual void EndEvent() {}
@@ -289,6 +296,9 @@ public:
 
 // The device the renderer created (for engine code that marks passes without access to the renderer).
 extern Device* g_pActiveDevice;
+// Bumped whenever the API-side texture, stage, sampler or texture-transform state really changes. Read and written only
+// by the thread making the device calls (the render thread while it draws).
+extern uint32_t g_uiStageGen;
 
 struct ScopedEvent
 {
@@ -360,7 +370,7 @@ Limits GetConfiguredLimits();
 
 // Asks the device to write the next presented frame (the back buffer just before Present) to a PNG/BMP file.
 void RequestScreenshot(const char* pPath);
-// Backends: returns the pending screenshot path and clears the request, or 0.
+// Backends, at the engine's Present call: returns the pending screenshot path and clears the request, or 0.
 const char* TakeScreenshotRequest();
 
 // Vsync in every window mode (D3D9 presented windowed immediately): 1 on, 0 off, -1 the device parameters.
@@ -389,6 +399,12 @@ struct FrameStats
     uint32_t uiPasses = 0, uiTransitions = 0;   // render passes begun, image layout transitions
     double fGpuMs = 0;   // GPU timestamps, frames measured (frame profiler on, VK_RHI_PROFILE=1)
     uint32_t uiGpuFrames = 0;
+    // The render thread and the command stream worker, summed over uiFrames: the worker's frame, its wait for
+    // the stream, its CPU time and its wait in vkAcquireNextImageKHR; the main thread's wait at iRHIQueueDepth, its
+    // CPU time, and the frames still queued at each Present.
+    double fWorkerWallMs = 0, fWorkerIdleMs = 0, fWorkerCpuMs = 0, fAcquireMs = 0;
+    double fMainThrottleMs = 0, fMainCpuMs = 0;
+    uint32_t uiQueueDepthSum = 0;
 };
 FrameStats TakeFrameStats();
 // Running totals for controllers that must not reset the overlay's figures: presents, and GPU fence waits in ms.

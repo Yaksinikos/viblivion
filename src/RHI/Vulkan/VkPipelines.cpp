@@ -293,6 +293,17 @@ void VulkanDevice::PrecompileShaderLibrary(VkShaderModule hModule, bool bPixel)
                    VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT);
 }
 
+void VulkanDevice::DropShaderLibrary(VkShaderModule hModule)
+{
+    std::lock_guard<std::recursive_mutex> kLock(m_kLibraryMutex);
+    auto it = m_kPreRasterLibs.find(PreRasterKey(hModule, VK_POLYGON_MODE_FILL));
+    if (it == m_kPreRasterLibs.end())
+        return;
+    if (it->second)
+        vkDestroyPipeline(m_hDevice, it->second, 0);
+    m_kPreRasterLibs.erase(it);
+}
+
 VkPipeline VulkanDevice::CreatePipeline(const PipelineKey& k)
 {
     if (!m_bGPL)

@@ -102,6 +102,10 @@ public:
     // Name & args & locals src: Gamebryo 2.3.0.1. Body src: Gamebryo 2.3.0.1 (verbatim).
     // FUNCTION PC1.2.1 0x00772400 XB1.2.1 0x825CBD10 PC1.2 0x008AB1E0 PC1.1 0x006D7180 PC1.0 0x006D7230 XB1.0 ?.
     bool ConfigureStage();
+#ifdef VIBLIVION
+    // Pass cache: whether the texture this stage would bind is already bound, without changing any state.
+    bool BoundIsCurrent();
+#endif
     // Name src: Gamebryo 2.3.0.1. Args & locals src: Gamebryo 1.2.2.6. Body src: Gamebryo 1.2.2.6 (verbatim).
     // FUNCTION PC1.2.1 0x00771830 XB1.2.1 ? PC1.2 0x008AA610 PC1.1 0x006D64C0 PC1.0 0x006D6570 XB1.0 ?.
     bool CalculateTransformationMatrix(UInt32 uiCalculationMethod, const D3DMATRIX* pkD3DMatSource);

@@ -346,6 +346,18 @@ void NiD3DTextureStage::ApplyTexture()
     }
 }
 
+#ifdef VIBLIVION
+bool NiD3DTextureStage::BoundIsCurrent()
+{
+    if (!m_pkTexture)
+        return ms_pkD3DRenderState->QTextureIs(m_uiStage, 0);
+    bool bChanged, bMipmap, bNonPow2;
+    D3DBaseTexturePtr pkD3DTexture =
+        ms_pkD3DRenderer->m_pkTextureManager->PrepareTextureForRendering(m_pkTexture, &bChanged, &bMipmap, &bNonPow2);
+    return pkD3DTexture && ms_pkD3DRenderState->QTextureIs(m_uiStage, pkD3DTexture);
+}
+#endif
+
 // Name & args & locals src: Gamebryo 2.3.0.1. Body src: Gamebryo 2.3.0.1 (verbatim).
 // FUNCTION PC1.2.1 0x00772400 XB1.2.1 0x825CBD10 PC1.2 0x008AB1E0 PC1.1 0x006D7180 PC1.0 0x006D7230 XB1.0 ?.
 bool NiD3DTextureStage::ConfigureStage()

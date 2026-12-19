@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/Oblivion/Interface/Tile3D.cpp).
 #include "BSShared/BSCloningProcess.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "Gamebryo2.0/CORELIBS/NiAnimation/NiControllerManager.h"
 #include "Gamebryo2.0/CORELIBS/NiAnimation/NiControllerSequence.h"
 #include "Gamebryo2.0/CORELIBS/NiMain/NiCloningProcess.h"
@@ -169,6 +172,9 @@ Tile* Tile3D::PostParse(SInt32 aiTrait, float afValue, const char* axString)
 // FUNCTION PC1.2.1 0x00590740 XB1.2.1 0x822F1AC0 PC1.2 0x005906A0 PC1.1 0x00583640 PC1.0 0x00583800 XB1.0 ?.
 bool Tile3D::PlaySequence(const char* apSequenceName)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread updates this tile's sequence
+#endif
     if (pModel && pAniManager && apSequenceName)
     {
         typedef NiTMapBase<NiTPointerAllocator<UInt32>, const char*, NiControllerSequence*> IndexMapBase;

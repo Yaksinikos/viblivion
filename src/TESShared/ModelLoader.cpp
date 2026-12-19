@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/ModelLoader.cpp).
 #include "Gamebryo2.0/CORELIBS/NiMain/NiSmartPointer.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "BSHavok/bhkUtilFunctions.h"
 #include "TESShared/GlobalFunc.h"
 class NiObject;
@@ -4075,6 +4078,10 @@ bool QueuedHelmet::GetDescription(char* apDescription)
 void ModelLoader::UpdateAttachDistant3DQueue()
 {
     NiPointer<AttachDistant3DTask> spTask = pAttachDistant3DTaskQueue->Pop();
+#ifdef VIBLIVION
+    if (spTask)
+        RenderThreadTouch(RT_TOUCH_LOADS);  // render thread: the tasks change the scene it is drawing
+#endif
     while (spTask)
     {
         spTask->PostProcess();

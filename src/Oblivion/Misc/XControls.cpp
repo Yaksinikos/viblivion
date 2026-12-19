@@ -481,6 +481,7 @@ void Controls::Poll(float afTime, bool abDoSwapsOnDisconnect, bool abClearOnSwap
 }
 #endif
 #ifdef VIBLIVION_SDL
+#include "Oblivion/Interface/GamepadUI.h"
 #include "Oblivion/Misc/Main.h"
 
 bool Controls::PadUI()
@@ -538,10 +539,7 @@ void Controls::PollPads()
 
 SInt32 Controls::GetActionPadButton(USERACTIONS aeAction)
 {
-    // joystick buttons A B X Y LB RB Back Start LS RS LT RT (Port/SDL/InputSDL.cpp)
-    static const UInt8 kaucPad[12] = { 10, 11, 12, 13, 15, 14, 7, 6, 8, 9, 16, 17 };
-    UInt8 ucButton = cControlMap[2][aeAction];
-    return ucButton < 12 ? kaucPad[ucButton] : 10;
+    return GamepadUI::PadButton(cControlMap[2][aeAction]);
 }
 
 // The PC keeps its mouse; the pad never moves the cursor here.

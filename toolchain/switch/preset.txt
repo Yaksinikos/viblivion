@@ -4,10 +4,11 @@
 # Oblivion's default grid. iSize follows the dock state and Switch:iRenderScale unless Switch:bAutoResolution=0.
 General:bUseMyGamesDirectory=0
 Switch:bAutoResolution=1
-Switch:iPresetVersion=8
+Switch:iPresetVersion=9
 Switch:iRenderScale=100
 Switch:iHandheldGpuMHz=460
 Display:iSceneScale=75
+Display:bFSR=1
 Display:bFull Screen=1
 Display:iSize W=1280
 Display:iSize H=720

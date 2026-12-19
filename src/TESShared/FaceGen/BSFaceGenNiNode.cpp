@@ -22,6 +22,9 @@
 #include "SDK/FaceGen/FanControls.hpp"
 #include "TESShared/Havok/XBlendSettings.h"
 #include "TESShared/Settings/XRegSetting.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "TESShared/Settings/XINISetting.h"
 #include "TESShared/Settings/Setting.h"
 
@@ -348,6 +351,9 @@ void BSFaceGenNiNode::UpdateAllChildrenMorphData(bool abChanged)
             ((BSFaceGenAnimationData*)GetAnimationData())->ResetCurrentMorphs(0.0f, 1, 1, 1, 1, 0);
         }
 
+#ifdef VIBLIVION
+        FaceGenHoldChanged(objdata.ptri->GetModelData());
+#endif
         objdata.ptri->GetModelData()->UnlockPackedVertexData();
     }
 }

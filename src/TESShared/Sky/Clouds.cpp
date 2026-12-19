@@ -13,6 +13,10 @@
 #include "TESShared/Sky/Sun.h"
 #include "TESShared/TESSaveLoadGame.h"
 #include "TESShared/TESWeather.h"
+#ifdef VIBLIVION
+#include <float.h>
+#include <math.h>
+#endif
 
 // FUNCTION PC1.2.1 0x0053BC80 XB1.2.1 ? PC1.2 0x0053BCF0 PC1.1 0x00530250 PC1.0 0x00530800 XB1.0 ?.
 Clouds::Clouds()
@@ -86,7 +90,24 @@ void Clouds::Update(Sky* apSky, float afSecondsPassed)
             if ((UInt16)i < 2)
             {
                 fSpeed = apSky->GetWindSpeed() * afSecondsPassed * fSpeed;
+#ifdef VIBLIVION
+                static double s_adCloudScroll[2];
+                static float s_afPrevCloudScroll[2];
+                UInt16 usLayer = (UInt16)i;
+                if (g_afCloudScroll[usLayer] != s_afPrevCloudScroll[usLayer])
+                    s_adCloudScroll[usLayer] = _finite(g_afCloudScroll[usLayer]) ? fmod((double)g_afCloudScroll[usLayer], 2.0) : 0.0;
+                if (_finite(fSpeed))
+                {
+                    double dScroll = fmod(s_adCloudScroll[usLayer] + (double)fSpeed, 2.0);
+                    if (dScroll < 0.0)
+                        dScroll += 2.0;
+                    s_adCloudScroll[usLayer] = dScroll;
+                    g_afCloudScroll[usLayer] = (float)dScroll;
+                    s_afPrevCloudScroll[usLayer] = g_afCloudScroll[usLayer];
+                }
+#else
                 g_afCloudScroll[(UInt16)i] += fSpeed;
+#endif
             }
             i = (i + 1) % 3;
         } while ((SInt32)i < 2);

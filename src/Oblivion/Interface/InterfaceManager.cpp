@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/Oblivion/Interface/InterfaceManager.cpp).
 #include "BSShared/BSAssert.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #ifdef VIBLIVION_OBSE
 #include "OBSE/Hooks_Input.h"
 #endif
@@ -3885,6 +3888,9 @@ void InterfaceManager::UpdateAllTimers()
 // FUNCTION PC1.2.1 0x00584300 XB1.2.1 0x822DFFE0 PC1.2 0x00584250 PC1.1 0x00577610 PC1.0 0x005777D0 XB1.0 ?.
 void InterfaceManager::NewTimer(void* apIndex, float afSecs)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread reads and ends these timers as it updates the menus
+#endif
     ClearTimer(apIndex);
     Timer* pnew = new Timer;
     pnew->pIndex = apIndex;
@@ -3919,6 +3925,9 @@ UInt32 ViewCaster::GetShapeGroup()
 // FUNCTION PC1.2.1 0x00583CF0 XB1.2.1 0x822E00D0 PC1.2 0x00583C40 PC1.1 0x00576F30 PC1.0 0x005770F0 XB1.0 ?.
 void InterfaceManager::ClearTimer(void* apIndex)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread reads and ends these timers as it updates the menus
+#endif
     Timer* ptimer;
     for (ptimer = Instance(false, true)->pTimers->pNext; ptimer; ptimer = ptimer->pNext)
     {

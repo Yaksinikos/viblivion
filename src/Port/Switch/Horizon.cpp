@@ -3,6 +3,7 @@
 #ifdef __SWITCH__
 
 #include "Port/Switch/SwitchPort.h"
+#include "FpsUnlockRepack.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -86,52 +87,97 @@ extern "C" void userAppInit(void)
     fprintf(stderr, "Switch: %s, heap %llu MB, home %s\n", g_bDocked ? "docked" : "handheld", s.uiTotal >> 20, kHome);
 }
 
-// Sampling profiler (SWITCH_PROFILE=1): pauses the main thread each ms, lock-free; SwitchProfile.bin holds module offsets.
+// Sampling profiler (SWITCH_PROFILE=1, or 2 to start paused): each ms pauses every registered thread in turn (the main
+// thread, the RHI worker), lock-free. SwitchProfile.bin: a header, then per sample one tag word (thread slot in the low
+// byte, sample time in us above it) and kProfDepth module-relative return addresses. toolchain/tools/switch_profile.py
+// reads it.
 namespace
 {
-    const unsigned kProfSamples = 1u << 16, kProfDepth = 40;   // pc, lr, then frame-pointer return addresses
-    unsigned long long* g_puiProf;   // kProfDepth per sample
-    unsigned long long g_uiStackLo, g_uiStackHi;
-    std::atomic<unsigned> g_uiProfCount{0};
-    std::atomic<bool> g_bProfStop{false};
-    std::atomic<bool> g_bProfGate{true};   // the harness "Profile 0|1" command limits sampling to a scene
-    Handle g_hProfMain;
-    Thread g_kProfThread;
-    bool g_bProfOn;
+const unsigned kProfSamples = 3u << 15, kProfDepth = 40;  // pc, lr, then frame-pointer return addresses
+const unsigned kProfWords = kProfDepth + 1;
+const unsigned kProfThreads = 4;
+struct ProfThread
+{
+    Handle hThread;
+    unsigned long long uiStackLo, uiStackHi;
+    char acName[16];
+};
+ProfThread g_akProfThread[kProfThreads];
+std::atomic<unsigned> g_uiProfThreads{0};
+unsigned long long* g_puiProf;  // kProfWords per sample
+std::atomic<unsigned> g_uiProfCount{0};
+std::atomic<bool> g_bProfStop{false};
+std::atomic<bool> g_bProfGate{true};  // the harness "Profile 0|1" command limits sampling to a scene
+Thread g_kProfThread;
+bool g_bProfOn;
+unsigned long long g_uiProfStartTick;
+
+// Pauses one thread and walks its frame-pointer chain; false if it could not be sampled.
+bool ProfSampleThread(unsigned auiSlot, unsigned long long* apOut)
+{
+    const ProfThread& rThread = g_akProfThread[auiSlot];
+    if (rThread.hThread == INVALID_HANDLE || R_FAILED(svcSetThreadActivity(rThread.hThread, ThreadActivity_Paused)))
+        return false;
+    ThreadContext k;
+    bool bOk = R_SUCCEEDED(svcGetThreadContext3(&k, rThread.hThread));
+    if (bOk)
+    {
+        unsigned long long uiUs = armTicksToNs(armGetSystemTick() - g_uiProfStartTick) / 1000ull;
+        apOut[0] = (unsigned long long)auiSlot | (uiUs << 8);
+        unsigned long long* p = apOut + 1;
+        p[0] = k.pc.x;
+        p[1] = k.lr;
+        unsigned d = 2;
+        unsigned long long fp = k.fp;
+        while (d < kProfDepth && fp >= rThread.uiStackLo && fp + 16 <= rThread.uiStackHi && !(fp & 7))
+        {
+            const unsigned long long* pFrame = (const unsigned long long*)fp;
+            unsigned long long uiNext = pFrame[0];
+            p[d++] = pFrame[1];
+            if (uiNext <= fp)
+                break;
+            fp = uiNext;
+        }
+        for (; d < kProfDepth; d++)
+            p[d] = 0;
+    }
+    svcSetThreadActivity(rThread.hThread, ThreadActivity_Runnable);
+    return bOk;
+}
 
     void ProfThreadMain(void*)
     {
         while (!g_bProfStop.load())
         {
             svcSleepThread(1000000);
-            unsigned n = g_uiProfCount.load();
-            if (n >= kProfSamples || !g_bProfGate.load())
+            if (!g_bProfGate.load())
                 continue;
-            if (R_FAILED(svcSetThreadActivity(g_hProfMain, ThreadActivity_Paused)))
-                continue;
-            ThreadContext k;
-            if (R_SUCCEEDED(svcGetThreadContext3(&k, g_hProfMain)))
+            unsigned uiThreads = g_uiProfThreads.load();
+            for (unsigned i = 0; i < uiThreads; i++)
             {
-                unsigned long long* p = g_puiProf + (size_t)n * kProfDepth;
-                p[0] = k.pc.x;
-                p[1] = k.lr;
-                unsigned d = 2;
-                unsigned long long fp = k.fp;
-                while (d < kProfDepth && fp >= g_uiStackLo && fp + 16 <= g_uiStackHi && !(fp & 7))
-                {
-                    const unsigned long long* pFrame = (const unsigned long long*)fp;
-                    unsigned long long uiNext = pFrame[0];
-                    p[d++] = pFrame[1];
-                    if (uiNext <= fp)
-                        break;
-                    fp = uiNext;
-                }
-                for (; d < kProfDepth; d++)
-                    p[d] = 0;
-                g_uiProfCount = n + 1;
+                unsigned n = g_uiProfCount.load();
+                if (n >= kProfSamples)
+                    break;
+                if (ProfSampleThread(i, g_puiProf + (size_t)n * kProfWords))
+                    g_uiProfCount = n + 1;
             }
-            svcSetThreadActivity(g_hProfMain, ThreadActivity_Runnable);
         }
+    }
+
+    // Placement of the calling thread, with bShowStats: the core it runs on now, its allowed cores and priority.
+    void LogThreadPlacement(const char* apName)
+    {
+        if (!FpsUnlock::QShowStats())
+            return;
+        s32 iPrefer = 0, iPrio = 0;
+        u64 uiMask = 0;
+        svcGetThreadCoreMask(&iPrefer, &uiMask, CUR_THREAD_HANDLE);
+        svcGetThreadPriority(&iPrio, CUR_THREAD_HANDLE);
+        u64 uiId = 0;
+        svcGetThreadId(&uiId, CUR_THREAD_HANDLE);
+        fprintf(stderr, "Switch: thread %s (id %llu) on core %d, ideal core %d, allowed mask %#llx, priority %d\n",
+                apName, (unsigned long long)uiId, (int)svcGetCurrentProcessorNumber(), (int)iPrefer,
+                (unsigned long long)uiMask, (int)iPrio);
     }
 }
 
@@ -143,7 +189,57 @@ namespace nx
     {
         g_bProfGate = abOn;
         if (g_bProfOn)
-            fprintf(stderr, "Switch: profiler %s at %u samples\n", abOn ? "sampling" : "paused", g_uiProfCount.load());
+            fprintf(stderr, "Switch: profiler %s at %u samples, %.1f s (switch_profile.py --from/--to)\n",
+                    abOn ? "sampling" : "paused", g_uiProfCount.load(),
+                    armTicksToNs(armGetSystemTick() - g_uiProfStartTick) * 1e-9);
+    }
+
+    // The calling thread to the cores in the mask (from apEnv, else auiDefault); 0 or 7 leaves it on every core.
+    void PinThread(const char* apName, const char* apEnv, unsigned long auiDefault)
+    {
+        const char* pEnv = getenv(apEnv);
+        unsigned long uiMask = (pEnv ? strtoul(pEnv, 0, 0) : auiDefault) & 7;
+        if (!uiMask || uiMask == 7)
+            return;
+        s32 iIdeal = (uiMask & 2) ? 1 : (uiMask & 4) ? 2 : 0;
+        Result r = svcSetThreadCoreMask(CUR_THREAD_HANDLE, iIdeal, uiMask);
+        fprintf(stderr, "Switch: %s core mask %#lx, ideal core %d (%s)\n", apName, uiMask, (int)iIdeal,
+                R_SUCCEEDED(r) ? "set" : "failed");
+        LogThreadPlacement(apName);
+    }
+
+    void PinRhiWorker() { PinThread("rhi worker", "VIBLIVION_SWITCH_RHI_MASK", 6); }
+
+    // From the thread itself: logs its placement and, with SWITCH_PROFILE=1 or 2, adds it to the sampler.
+    void ProfilerAddThread(const char* apName)
+    {
+        LogThreadPlacement(apName);
+        const char* pEnv = getenv("SWITCH_PROFILE");
+        if (!pEnv || (*pEnv != '1' && *pEnv != '2'))
+            return;
+        unsigned i = g_uiProfThreads.load();
+        if (i >= kProfThreads)
+            return;
+        ProfThread& rThread = g_akProfThread[i];
+        rThread.hThread = threadGetCurHandle();  // libnx's handle: a thread that ends first calls ProfilerDropThread
+        MemoryInfo kStack;
+        u32 uiPage;
+        int iLocal;
+        svcQueryMemory(&kStack, &uiPage, (u64)&iLocal);  // the thread's stack bounds the frame walk
+        rThread.uiStackLo = kStack.addr;
+        rThread.uiStackHi = kStack.addr + kStack.size;
+        strncpy(rThread.acName, apName, sizeof(rThread.acName) - 1);
+        rThread.acName[sizeof(rThread.acName) - 1] = 0;
+        g_uiProfThreads = i + 1;  // published after the slot is filled
+    }
+
+    // From a registered thread about to end: the sampler stops touching its handle.
+    void ProfilerDropThread()
+    {
+        Handle hSelf = threadGetCurHandle();
+        for (unsigned i = 0; i < g_uiProfThreads.load(); i++)
+            if (g_akProfThread[i].hThread == hSelf)
+                g_akProfThread[i].hThread = INVALID_HANDLE;
     }
 
     void ProfilerStart()
@@ -153,18 +249,19 @@ namespace nx
             u32 uiPage;
             svcQueryMemory(&kText, &uiPage, (u64)(void*)&ProfilerStart);
             fprintf(stderr, "Switch: code at %#llx (crash report addresses minus this, for addr2line)\n", (unsigned long long)kText.addr);
+            u64 uiCores = 0;
+            svcGetInfo(&uiCores, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
+            fprintf(stderr, "Switch: process core mask %#llx\n", (unsigned long long)uiCores);
         }
         const char* p = getenv("SWITCH_PROFILE");
-        if (!p || *p != '1' || g_bProfOn)
+        if (!p || (*p != '1' && *p != '2') || g_bProfOn)
+        {
+            LogThreadPlacement("main");
             return;
-        g_puiProf = (unsigned long long*)malloc((size_t)kProfSamples * kProfDepth * sizeof(unsigned long long));
-        g_hProfMain = threadGetCurHandle();
-        MemoryInfo kStack;
-        u32 uiPage;
-        int iLocal;
-        svcQueryMemory(&kStack, &uiPage, (u64)&iLocal);   // the main thread's stack bounds the frame walk
-        g_uiStackLo = kStack.addr;
-        g_uiStackHi = kStack.addr + kStack.size;
+        }
+        g_puiProf = (unsigned long long*)malloc((size_t)kProfSamples * kProfWords * sizeof(unsigned long long));
+        g_uiProfStartTick = armGetSystemTick();
+        ProfilerAddThread("main");
         if (!g_puiProf
             || R_FAILED(threadCreate(&g_kProfThread, ProfThreadMain, 0, 0, 0x10000, 0x2B, 2))
             || R_FAILED(threadStart(&g_kProfThread)))
@@ -173,7 +270,8 @@ namespace nx
             return;
         }
         g_bProfOn = true;
-        fprintf(stderr, "Switch: sampling profiler on\n");
+        g_bProfGate = *p != '2';  // SWITCH_PROFILE=2: paused until the harness "Profile 1"
+        fprintf(stderr, "Switch: sampling profiler on%s\n", g_bProfGate.load() ? "" : ", paused");
     }
 
     void ProfilerDump()
@@ -189,9 +287,12 @@ namespace nx
         int fd = open("sdmc:/switch/oblivion/SwitchProfile.bin", O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd < 0)
             return;
-        unsigned long long auiHeader[3] = {n, kProfDepth, kMem.addr};   // samples, depth, base; then the samples raw
+        // "SWPROF2\0", samples, depth, base, thread count, then a 16-byte name per thread; then the samples raw
+        unsigned long long auiHeader[5] = {0x0032464F52505753ull, n, kProfDepth, kMem.addr, g_uiProfThreads.load()};
         write(fd, auiHeader, sizeof(auiHeader));
-        write(fd, g_puiProf, (size_t)n * kProfDepth * sizeof(unsigned long long));
+        for (unsigned i = 0; i < auiHeader[4]; i++)
+            write(fd, g_akProfThread[i].acName, sizeof(g_akProfThread[i].acName));
+        write(fd, g_puiProf, (size_t)n * kProfWords * sizeof(unsigned long long));
         close(fd);
         fprintf(stderr, "Switch: profile written, %u samples\n", n);
     }
@@ -206,6 +307,16 @@ namespace nx
         threadClose(&g_kProfThread);
         ProfilerDump();
         g_bProfOn = false;
+    }
+
+    // CPU time the calling thread has run, in ns (the kernel's tick count, all cores).
+    unsigned long long ThreadCpuNs()
+    {
+        u64 uiTicks = 0;
+        svcGetInfo(&uiTicks,
+                   hosversionAtLeast(13, 0, 0) ? InfoType_ThreadTickCount : InfoType_ThreadTickCountDeprecated,
+                   CUR_THREAD_HANDLE, (u64)-1);
+        return armTicksToNs(uiTicks);
     }
 }
 }
@@ -386,11 +497,21 @@ namespace
         int iCore;
     };
 
+    std::atomic<unsigned> g_uiThreadsStarted{0};
+
     void* ThreadTrampoline(void* p)
     {
         ThreadStart k = *(ThreadStart*)p;
         free(p);
         svcSetThreadCoreMask(CUR_THREAD_HANDLE, k.iCore, 0x7);
+        // Which thread went where: the entry point as a module offset, for addr2line against the ELF.
+        MemoryInfo kText;
+        u32 uiPage;
+        svcQueryMemory(&kText, &uiPage, (u64)(void*)&ThreadTrampoline);
+        char acName[48];
+        snprintf(acName, sizeof(acName), "#%u entry +%#llx", g_uiThreadsStarted++,
+                 (unsigned long long)((u64)(void*)k.pfnStart - kText.addr));
+        LogThreadPlacement(acName);
         return k.pfnStart(k.pArg);
     }
 }
@@ -455,8 +576,54 @@ namespace nx
     bool s_abClkOpen[3];
     TsSession s_kTs;
 
+    // The clock, temperature and battery queries are service calls (3-5 ms a second on the main thread): a thread
+    // polls them once a second and StatsLine prints the last values.
+    pthread_t s_kStatsThread;
+    bool s_bStatsThread;
+    std::atomic<bool> s_bStatsStop;
+    std::atomic<u32> s_uiStatCpu, s_uiStatGpu, s_uiStatEmc, s_uiStatBattery;
+    std::atomic<int> s_iStatTempC10;  // tenths of a degree
+    std::atomic<bool> s_bStatClk, s_bStatTemp, s_bStatBattery;
+
+    void* StatsPoll(void*)
+    {
+        while (!s_bStatsStop)
+        {
+            u32 c = 0, g = 0, e = 0;
+            if (s_bClk && R_SUCCEEDED(clkrstGetClockRate(&s_kCpu, &c)) &&
+                R_SUCCEEDED(clkrstGetClockRate(&s_kGpu, &g)) && R_SUCCEEDED(clkrstGetClockRate(&s_kEmc, &e)))
+            {
+                s_uiStatCpu = c;
+                s_uiStatGpu = g;
+                s_uiStatEmc = e;
+                s_bStatClk = true;
+            }
+            float t = 0;
+            if (s_bTs && R_SUCCEEDED(tsSessionGetTemperature(&s_kTs, &t)))
+            {
+                s_iStatTempC10 = (int)(t * 10.0f);
+                s_bStatTemp = true;
+            }
+            u32 p = 0;
+            if (s_bPsm && R_SUCCEEDED(psmGetBatteryChargePercentage(&p)))
+            {
+                s_uiStatBattery = p;
+                s_bStatBattery = true;
+            }
+            for (int i = 0; i < 10 && !s_bStatsStop; i++)
+                svcSleepThread(100000000ull);
+        }
+        return 0;
+    }
+
     void CloseStatsServices()
     {
+        if (s_bStatsThread)
+        {
+            s_bStatsStop = true;
+            pthread_join(s_kStatsThread, 0);
+            s_bStatsThread = false;
+        }
         ClkrstSession* akSession[3] = {&s_kCpu, &s_kGpu, &s_kEmc};
         for (int i = 0; i < 3; i++)
             if (s_abClkOpen[i])
@@ -498,6 +665,8 @@ namespace nx
             if (s_bTsInit)
                 s_bTs = R_SUCCEEDED(tsOpenSession(&s_kTs, TsDeviceCode_LocationInternal));
             s_bPsm = R_SUCCEEDED(psmInitialize());
+            s_bStatsStop = false;
+            s_bStatsThread = (s_bClk || s_bTs || s_bPsm) && !pthread_create(&s_kStatsThread, 0, StatsPoll, 0);
         }
         HeapStats h = GetHeapStats();
         int n = snprintf(apBuf, auiSize, "heap %llu/%llu MB", h.uiUsed >> 20, h.uiTotal >> 20);
@@ -511,16 +680,13 @@ namespace nx
                 (unsigned long long)((uiBusy - s_uiLastBusy) * 100 / (uiTick - s_uiLastTick)));
         s_uiLastTick = uiTick;
         s_uiLastBusy = uiBusy;
-        u32 c = 0, g = 0, e = 0;
-        if (s_bClk && R_SUCCEEDED(clkrstGetClockRate(&s_kCpu, &c)) && R_SUCCEEDED(clkrstGetClockRate(&s_kGpu, &g))
-            && R_SUCCEEDED(clkrstGetClockRate(&s_kEmc, &e)) && n > 0 && (unsigned long)n < auiSize)
-            n += snprintf(apBuf + n, auiSize - n, "  cpu %u gpu %u mem %u MHz", c / 1000000, g / 1000000, e / 1000000);
-        float t = 0;
-        if (s_bTs && R_SUCCEEDED(tsSessionGetTemperature(&s_kTs, &t)) && n > 0 && (unsigned long)n < auiSize)
-            n += snprintf(apBuf + n, auiSize - n, "  soc %.0fC", t);
-        u32 p = 0;
-        if (s_bPsm && R_SUCCEEDED(psmGetBatteryChargePercentage(&p)) && n > 0 && (unsigned long)n < auiSize)
-            snprintf(apBuf + n, auiSize - n, "  battery %u%%", p);
+        if (s_bStatClk && n > 0 && (unsigned long)n < auiSize)
+            n += snprintf(apBuf + n, auiSize - n, "  cpu %u gpu %u mem %u MHz", (u32)s_uiStatCpu / 1000000,
+                          (u32)s_uiStatGpu / 1000000, (u32)s_uiStatEmc / 1000000);
+        if (s_bStatTemp && n > 0 && (unsigned long)n < auiSize)
+            n += snprintf(apBuf + n, auiSize - n, "  soc %.0fC", s_iStatTempC10 / 10.0f);
+        if (s_bStatBattery && n > 0 && (unsigned long)n < auiSize)
+            snprintf(apBuf + n, auiSize - n, "  battery %u%%", (u32)s_uiStatBattery);
     }
 
     bool IsDocked() { return appletGetOperationMode() == AppletOperationMode_Console; }

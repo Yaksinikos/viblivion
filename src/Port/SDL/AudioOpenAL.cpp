@@ -21,6 +21,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+void ExitTrace(const char* apText);   // Main.cpp
 
 namespace port
 {
@@ -32,6 +33,7 @@ namespace port
     static float s_afListener[3];        // DirectSound coordinates
     static SDL_SpinLock s_iListLock;     // the 3D buffer list
     static std::atomic<UInt32> s_uiErrors;
+    void AudioCloseForExit();
 
     bool AudioCheck(const char* apWhere)
     {
@@ -746,10 +748,30 @@ namespace port
                 s_iResampler);
             AudioCheck("device setup");
             MusicInit();
+            static bool s_bAtExit;
+            if (!s_bAtExit)  // exit() paths skip ShutdownPlatform
+            {
+                s_bAtExit = true;
+                atexit([] { AudioCloseForExit(); });
+            }
         }
         ++s_kDevice.iRef;
         *appDevice = &s_kDevice;
         return DS_OK;
+    }
+    // At exit, whether or not the game let go of its DirectSound device: an open device keeps SDL's audio thread
+    // running, and on the Switch that thread then runs in memory the next program owns (Atmosphere fatal).
+    void AudioCloseForExit()
+    {
+        ExitTrace(s_pContext ? "audio close (open)" : "audio close (already closed)");
+        if (!s_pContext)
+            return;
+        MusicShutdown();
+        alcMakeContextCurrent(0);
+        alcDestroyContext(s_pContext);
+        alcCloseDevice(s_pDevice);
+        s_pContext = 0;
+        s_pDevice = 0;
     }
 }
 

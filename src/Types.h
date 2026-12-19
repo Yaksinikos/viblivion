@@ -11,6 +11,16 @@
 #define VIBLIVION 1
 #endif
 
+#ifdef VIBLIVION
+// Cache prefetch hint: GCC and clang have the builtin, MSVC takes _mm_prefetch.
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <xmmintrin.h>
+#define VIBLIVION_PREFETCH(p) _mm_prefetch((const char*)(p), _MM_HINT_T0)
+#else
+#define VIBLIVION_PREFETCH(p) __builtin_prefetch(p)
+#endif
+#endif
+
 typedef unsigned char UInt8;
 typedef unsigned short UInt16;
 typedef unsigned int UInt32;

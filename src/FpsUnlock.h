@@ -36,6 +36,8 @@ namespace FpsUnlock
 #include "Types.h"
 #include <stdarg.h>
 
+#include "FpsUnlockRepack.h"
+
 namespace FpsUnlock
 {
     // WinMain: 1 ms timer resolution, so Sleep(1) sleeps 1 ms.
@@ -63,6 +65,8 @@ namespace FpsUnlock
     void DrawStats();
     // Set while DrawStats prints, so its lines show without the debug text (tdt).
     extern bool bStatsPrinting;
+    // The kill switches (FpsUnlockRepack.h) by name; false for an unknown one.
+    bool SetOpt(const char* apName, bool abOn);
     // The image-space world target's size for a back buffer size at a scale (0: iSceneScale or adaptive resolution's).
     void SceneTargetSize(UInt32& auiWidth, UInt32& auiHeight, int aiScale = 0);
     // A scene scale within 50-100% (0 or out of range above: 100).

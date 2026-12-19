@@ -435,9 +435,18 @@ void VulkanDevice::DestroyDrawResources()
     for (auto& kv : m_kSamplers)
         vkDestroySampler(m_hDevice, kv.second, 0);
     m_kSamplers.clear();
+    for (auto& kv : m_kTrimOf)
+        if (kv.second != kv.first.first)
+            vkDestroyShaderModule(m_hDevice, kv.second, 0);
+    m_kTrimOf.clear();
     for (auto& kv : m_kFFShaders)
+    {
         vkDestroyShaderModule(m_hDevice, kv.second.module, 0);
+        if (kv.second.moduleNoClip)
+            vkDestroyShaderModule(m_hDevice, kv.second.moduleNoClip, 0);
+    }
     m_kFFShaders.clear();
+    FsrDestroy();
     m_kDummy2D.Destroy();
     m_kDummyCube.Destroy();
     m_kDummy3D.Destroy();
@@ -909,6 +918,32 @@ bool VulkanDevice::PrepareDraw(D3DPRIMITIVETYPE eType)
     }
     k = m_kKeyState;
     k.vs = db.vs->module;
+    k.noClip = 0;
+    if (db.vs->moduleNoClip && !(m_adwRS[D3DRS_CLIPPLANEENABLE] & 0x3F))
+    {
+        k.vs = db.vs->moduleNoClip;
+        k.noClip = 1;
+        // ...trimmed to the varyings this pixel shader reads
+        uint32_t uiMask = db.ps->psInMask;
+        if (uiMask != 0xFFFF)
+        {
+            struct TrimSlot
+            {
+                VkShaderModule nc, out;
+                uint32_t mask, gen;
+            };
+            static thread_local TrimSlot s_akTrim[64];
+            uint32_t uiGen = m_aTrimGen.load(std::memory_order_acquire);
+            TrimSlot& t = s_akTrim[((uintptr_t)k.vs * 31 + (uintptr_t)uiMask * 7) & 63];
+            if (t.nc != k.vs || t.mask != uiMask || t.gen != uiGen)
+                t = {k.vs, TrimmedOrQueue(k.vs, uiMask), uiMask, uiGen};
+            if (t.out != k.vs)
+            {
+                k.vs = t.out;
+                k.noClip = 2;
+            }
+        }
+    }
     k.ps = db.ps->module;
     k.alphaTest = m_adwRS[D3DRS_ALPHATESTENABLE] && m_adwRS[D3DRS_ALPHAFUNC] != D3DCMP_ALWAYS;
     // Vertex attributes depend only on (vertex shader, declaration): cached for the last pair.
@@ -917,6 +952,8 @@ bool VulkanDevice::PrepareDraw(D3DPRIMITIVETYPE eType)
     static thread_local uint64_t s_uiAttrDeclHash;
     static thread_local uint32_t s_uiAttrCount, s_uiAttrMask;
     static thread_local VertexAttribKey s_akAttr[16];
+    if (!m_pDecl)  // checked on entry; the calls since cannot clear it
+        return false;
     if (s_pAttrVS == db.vs && s_pAttrDecl == m_pDecl && s_uiAttrDeclHash == m_pDecl->m_uiHash)
     {
         k.attribCount = s_uiAttrCount;
@@ -1437,6 +1474,7 @@ void VulkanDevice::DoDraw(D3DPRIMITIVETYPE eType, uint32_t uiVertexCount, uint32
         m_uiBoundIBOff = s_uiIBOffset;
         m_eBoundIBType = s_eIBType;
     }
+    m_kProf.verts += uiVertexCount;
     if (bIndexed)
         vkCmdDrawIndexed(hCmd, uiVertexCount, 1, uiFirst, iBaseVertex, 0);
     else

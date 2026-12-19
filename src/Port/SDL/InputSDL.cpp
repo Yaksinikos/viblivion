@@ -136,9 +136,11 @@ namespace port
 
     static UInt8 s_aucHarnessKey[256];   // InputVirtualKey: pressed for one poll, focus or not
 
-    void InputVirtualKey(UInt8 aucDik)
+    void InputVirtualKey(UInt8 aucDik, bool abBuffered)
     {
         s_aucHarnessKey[aucDik] = 1;
+        if (!abBuffered)
+            return;
         for (int i = 0; i < 2 && s_uiKeyCount < 32; ++i)
         {
             KeyEvent& k = s_akKeys[(s_uiKeyHead + s_uiKeyCount++) & 31];
@@ -147,12 +149,26 @@ namespace port
         }
     }
 
+    void InputVirtualKeyEvent(UInt8 aucDik, bool abDown)
+    {
+        if (s_uiKeyCount < 32)
+        {
+            KeyEvent& k = s_akKeys[(s_uiKeyHead + s_uiKeyCount++) & 31];
+            k.ucKey = aucDik;
+            k.bDown = abDown;
+        }
+    }
+
+    static UInt8 s_aucHarnessHeld[256];
+
+    void InputVirtualKeyHold(UInt8 aucDik, bool abHeld) { s_aucHarnessHeld[aucDik] = abHeld; }
+
     void InputPollKeyboard(UInt8 aucKeys[256])
     {
         memset(aucKeys, 0, 256);
         for (int i = 0; i < 256; ++i)
         {
-            if (s_aucHarnessKey[i])
+            if (s_aucHarnessKey[i] || s_aucHarnessHeld[i])
                 aucKeys[i] = 0x80;
         }
         memset(s_aucHarnessKey, 0, sizeof(s_aucHarnessKey));
@@ -174,6 +190,10 @@ namespace port
         memset(s_aucKeyLatch, 0, sizeof(s_aucKeyLatch));
     }
 
+    static bool s_bHarnessLeft;
+
+    void InputVirtualMouseLeft(bool abDown) { s_bHarnessLeft = abDown; }
+
     void InputPollMouse(MouseState& akState)
     {
         memset(&akState, 0, sizeof(akState));
@@ -182,6 +202,8 @@ namespace port
         SInt32 iWheel = s_iWheel;
         s_uiButtonLatch = 0;
         s_iWheel = 0;
+        if (s_bHarnessLeft)
+            akState.aucButtons[0] = 0x80;
         if (!IsWindowActive())
             return;
         akState.lX = iX;
@@ -274,6 +296,19 @@ namespace port
         }
         memset(s_akPads, 0, sizeof(s_akPads));
         s_uiPadCount = 0;
+    }
+
+    UInt32 InputXPadJoystick(UInt32 auiPad)
+    {
+        if (auiPad < 4 && s_apXPad[auiPad])
+        {
+            for (UInt32 i = 0; i < s_uiPadCount; ++i)
+            {
+                if (s_akPads[i].pController == s_apXPad[auiPad])
+                    return i;
+            }
+        }
+        return s_uiPadCount;
     }
 
     bool InputPadIsController(UInt32 auiPad)

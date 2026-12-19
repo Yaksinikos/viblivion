@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/Oblivion/Interface/Menus/HUDSubtitleMenu.cpp).
 #include "Oblivion/AI/PlayerCharacter.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "Oblivion/Interface/InterfaceManager.h"
 #include "Oblivion/Interface/Menu.h"
 #include "Oblivion/Interface/Menus/HUDInfoMenu.h"
@@ -238,6 +241,9 @@ HUDSubtitleMenu::NoticeData::~NoticeData()
 // FUNCTION PC1.2.1 0x005A95C0 XB1.2.1 0x823168F0 PC1.2 0x005A9480 PC1.1 0x0059B2F0 PC1.0 0x0059B490 XB1.0 ?.
 bool HUDSubtitleMenu::ShowNotify(const char* apString, float afShowSeconds, const char* apIconFilename, const char* apSoundName)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread updates the subtitle tiles this rewrites
+#endif
     if (apString)
     {
         switch (xFadeState)
@@ -314,6 +320,9 @@ bool HUDSubtitleMenu::ShowNotify(const char* apString, float afShowSeconds, cons
 // FUNCTION PC1.2.1 0x005A9980 XB1.2.1 0x823166C8 PC1.2 0x005A9840 PC1.1 0x0059BAD0 PC1.0 0x0059BC70 XB1.0 ?.
 bool HUDSubtitleMenu::ShowText(const char* apString, TESGameSoundHandle* aphandle, SInt32 aiMessageType, float afShowSeconds)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);   // the render thread updates the subtitle tiles this rewrites
+#endif
     if (apString)
     {
         switch (xFadeState)

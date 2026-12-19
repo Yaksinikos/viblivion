@@ -1,5 +1,8 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/Renderer.cpp).
 #include "BSHavok/bhkBlendController.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "BSHavok/bhkCharacterController.h"
 #include "BSHavok/bhkCollisionObject.h"
 #include "BSHavok/bhkEntityListener.h"
@@ -860,6 +863,7 @@ void Renderer::FollowDrawableSize()
     bool bWindowFull = port::IsWindowFullscreen();
     if (bWindowFull != Renderer::QFullScreen() && !port::IsOwnResizeActive())
     {
+        RenderThreadTouch(RT_TOUCH_GENERAL);
         Renderer::bFullScreen.uValue.b = bWindowFull;   // the macOS green button: the Window Mode row shows it
         RecordWindowState(bWindowFull, s_uiWindowW, s_uiWindowH);
     }
@@ -876,6 +880,7 @@ void Renderer::FollowDrawableSize()
     if (!FollowsDrawable() || !port::GetDrawableSize(uiW, uiH) || uiW < 64 || uiH < 64
         || ((SInt32)uiW == Renderer::iScreenWidth && (SInt32)uiH == Renderer::iScreenHeight))
         return;
+    RenderThreadTouch(RT_TOUCH_GENERAL);
     if (!bWindowFull && !bNativeResolution.uValue.b)
     {
         // A custom window's size is the one to restore next time; a native window's is the desktop's usable area,

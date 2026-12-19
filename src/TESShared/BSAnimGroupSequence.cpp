@@ -360,10 +360,60 @@ bool BSAnimGroupSequence::ResolveTransformInterpolators(NiAVObject* apNode)
     return NiControllerSequence::ResolveTransformInterpolators(apNode, m_pkOwner->GetObjectPalette());
 }
 
+#ifdef VIBLIVION
+// Fold completed cycles on standalone LOOP sequences beyond a 300 s particle pre-roll buffer so saved and loaded
+// offsets stay in a high-precision float32 regime while preserving exact keyframe phase and particle pre-warm history.
+static void FoldLoopSequencePlayback(const BSAnimGroupSequence* apSeq, bool abHasPartner, double& ardRelOffset,
+    float& arfLastTime, float& arfWeightedLastTime)
+{
+    if (!apSeq || abHasPartner || apSeq->GetCycleType() != NiTimeController::LOOP)
+        return;
+    float fFreq = apSeq->GetFrequency();
+    double dSpan = (double)apSeq->GetEndKeyTime() - (double)apSeq->GetBeginKeyTime();
+    if (!(fFreq > 0.0f) || !(dSpan > 0.0) || !_finite(ardRelOffset))
+        return;
+    double dPeriod = dSpan / (double)fFreq;
+    double dMinKeep = 300.0;
+    if (2.0 * dPeriod > dMinKeep)
+        dMinKeep = 2.0 * dPeriod;
+    if (dPeriod > 0.0 && ardRelOffset > dMinKeep + dPeriod)
+    {
+        double dCycles = floor((ardRelOffset - dMinKeep) / dPeriod);
+        ardRelOffset -= dCycles * dPeriod;
+        if (_finite(arfLastTime) && arfLastTime != -NI_INFINITY && arfLastTime != NI_INFINITY)
+            arfLastTime = (float)((double)arfLastTime - dCycles * dPeriod);
+        if (_finite(arfWeightedLastTime) && arfWeightedLastTime != -NI_INFINITY && arfWeightedLastTime != NI_INFINITY)
+            arfWeightedLastTime = (float)((double)arfWeightedLastTime - dCycles * dSpan);
+    }
+}
+
+#endif
 // Name & args & locals src: OR PDB.
 // FUNCTION PC1.2.1 0x0049F570 XB1.2.1 0x821CDF68 PC1.2 0x0049F3F0 PC1.1 0x00497B40 PC1.0 0x00497C40 XB1.0 ?.
 void BSAnimGroupSequence::SaveGame(float afTime)
 {
+#ifdef VIBLIVION
+    float foffset;
+    float fLastTimeSave = m_fLastTime;
+    float fWeightedSave = m_fWeightedLastTime;
+    if (m_fOffset == -NI_INFINITY)
+    {
+        foffset = -NI_INFINITY;
+    }
+    else
+    {
+        double dRel = (double)m_fOffset + (double)afTime;
+        FoldLoopSequencePlayback(this, m_pkPartnerSequence != 0, dRel, fLastTimeSave, fWeightedSave);
+        foffset = (float)dRel;
+    }
+    pSaveLoadGame->SaveGameData(&foffset, 4);
+    pSaveLoadGame->SaveGameData(&m_eState, 4);
+    if (pSaveLoadGame->GetCurrentVersion() < 0x71)
+        pSaveLoadGame->SaveGameData(&foffset, 4);
+    pSaveLoadGame->SaveGameData(&fLastTimeSave, 4);
+    pSaveLoadGame->SaveGameData(&fWeightedSave, 4);
+    pSaveLoadGame->SaveGameData(&m_fDestFrame, 4);
+#else
     float foffset = m_fOffset + afTime;
     pSaveLoadGame->SaveGameData(&foffset, 4);
     pSaveLoadGame->SaveGameData(&m_eState, 4);
@@ -372,6 +422,7 @@ void BSAnimGroupSequence::SaveGame(float afTime)
     pSaveLoadGame->SaveGameData(&m_fLastTime, 4);
     pSaveLoadGame->SaveGameData(&m_fWeightedLastTime, 4);
     pSaveLoadGame->SaveGameData(&m_fDestFrame, 4);
+#endif
 }
 
 // Name src: OR PDB.
@@ -428,9 +479,24 @@ void BSAnimGroupSequence::LoadGame(float afTime)
     pSaveLoadGame->LoadGameData(&m_eState, 4);
     if (pSaveLoadGame->GetCurrentVersion() < 0x71)
         pSaveLoadGame->LoadGameData(&foffset, 4);
+#ifdef VIBLIVION
+    pSaveLoadGame->LoadGameData(&m_fLastTime, 4);
+    pSaveLoadGame->LoadGameData(&m_fWeightedLastTime, 4);
+    if (foffset == -NI_INFINITY)
+    {
+        m_fOffset = -NI_INFINITY;
+    }
+    else
+    {
+        double dRel = (double)foffset;
+        FoldLoopSequencePlayback(this, m_pkPartnerSequence != 0, dRel, m_fLastTime, m_fWeightedLastTime);
+        m_fOffset = (float)(dRel - (double)afTime);
+    }
+#else
     m_fOffset = foffset - afTime;
     pSaveLoadGame->LoadGameData(&m_fLastTime, 4);
     pSaveLoadGame->LoadGameData(&m_fWeightedLastTime, 4);
+#endif
     pSaveLoadGame->LoadGameData(&m_fDestFrame, 4);
     m_fStartTime = -NI_INFINITY;
     m_fEndTime = -NI_INFINITY;

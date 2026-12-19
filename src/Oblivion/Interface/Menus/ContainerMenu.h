@@ -110,6 +110,9 @@ private:
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     void ResetQuantities();
+#ifdef VIBLIVION
+    void FinishBarter(Tile* target);
+#endif
 public:
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 0x00597B10 XB1.2.1 0x822FC9B8 PC1.2 0x00597A70 PC1.1 0x0058A6F0 PC1.0 0x0058A8D0 XB1.0 ?.

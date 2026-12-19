@@ -1,5 +1,8 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/hairshader.cpp).
 #include "BSShader/BlurShader.h"
+#ifdef VIBLIVION
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#endif
 #include "BSShader/BlurShader_P20.h"
 #include "BSShader/BoltShader.h"
 #include "BSShader/BSShader.h"
@@ -651,7 +654,11 @@ UInt32 HairShader::SetupTransformations(NiGeometry* apGeometry, const NiSkinInst
         if ((uiFlags & 0x1000) > 0)
             iCount += 1;
         ShadowSceneLight* pLight = pProperty->GetFirstLight();
+#ifdef VIBLIVION
+        NiPoint3 kGeometry = SnapWorld(apGeometry).m_Translate;
+#else
         NiPoint3 kGeometry = apGeometry->GetWorldTranslate();
+#endif
         for (SInt32 i = 0; i < iCount; ++i)
         {
             float* pPosition = &BSShaderLightingProperty::pShaderLightConstants[9 + i].r;

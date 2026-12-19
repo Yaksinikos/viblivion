@@ -204,45 +204,58 @@ namespace port
 {
 namespace nx
 {
-    void PrepareIni()
+void PrepareIni(bool abFresh)
+{
+    if (GetFileAttributesA("Data\\Oblivion.esm") == INVALID_FILE_ATTRIBUTES)
     {
-        if (GetFileAttributesA("Data\\Oblivion.esm") == INVALID_FILE_ATTRIBUTES)
-        {
-            ShowError("Oblivion data not found.",
-                "Copy the Data folder of your own Oblivion installation (with Oblivion.esm and the .bsa archives) "
-                "to sdmc:/switch/oblivion/Data, and optionally Oblivion_default.ini next to it.");
-            exit(1);
-        }
-        std::vector<PresetLine> kPreset = ReadPreset(kPresetPath);
-        BuildProfileKeys(kPreset);
-        int iVersion = PresetVersion(kPreset);
-        if (GetFileAttributesA(kIni) == INVALID_FILE_ATTRIBUTES)
-        {
-            // The user's own Oblivion_default.ini if they copied it, then the Switch preset (which keeps the ini,
-            // saves and plugins.txt in this folder rather than My Games).
-            CopyFileA("Oblivion_default.ini", kIni, TRUE);
-            for (const PresetLine& k : kPreset)
-                if (!k.bDocked)
-                {
-                    WritePrivateProfileStringA(k.kSection.c_str(), k.kKey.c_str(), k.kValue.c_str(), kIni);
-                    WritePrivateProfileStringA("SwitchPreset", k.Name().c_str(), k.kValue.c_str(), kIni);
-                }
-            SeedDocked(kPreset);
-            fprintf(stderr, "Switch: created Oblivion.ini\n");
-        }
-        else if ((int)GetPrivateProfileIntA("Switch", "iPresetVersion", 0, kIni) < iVersion)
-        {
-            ApplyPresetUpdate(kPreset);
-            fprintf(stderr, "Switch: applied preset version %d\n", iVersion);
-        }
+        ShowError("Oblivion data not found.",
+                  "Copy the Data folder of your own Oblivion installation (with Oblivion.esm and the .bsa archives) "
+                  "to sdmc:/switch/oblivion/Data, and optionally Oblivion_default.ini next to it.");
+        exit(1);
     }
+    std::vector<PresetLine> kPreset = ReadPreset(kPresetPath);
+    BuildProfileKeys(kPreset);
+    int iVersion = PresetVersion(kPreset);
+    if (abFresh)
+    {
+        port::SetMemoryIni(kIni, "Oblivion_default.ini");
+        fprintf(stderr, "Switch: fresh Oblivion.ini in memory for this run (Oblivion_default.ini %s)\n",
+                GetFileAttributesA("Oblivion_default.ini") == INVALID_FILE_ATTRIBUTES ? "absent" : "used");
+    }
+    if (abFresh || GetFileAttributesA(kIni) == INVALID_FILE_ATTRIBUTES)
+    {
+        // The user's own Oblivion_default.ini if they copied it, then the Switch preset (which keeps the ini,
+        // saves and plugins.txt in this folder rather than My Games).
+        if (!abFresh)
+            CopyFileA("Oblivion_default.ini", kIni, TRUE);
+        for (const PresetLine& k : kPreset)
+            if (!k.bDocked)
+            {
+                WritePrivateProfileStringA(k.kSection.c_str(), k.kKey.c_str(), k.kValue.c_str(), kIni);
+                WritePrivateProfileStringA("SwitchPreset", k.Name().c_str(), k.kValue.c_str(), kIni);
+            }
+        SeedDocked(kPreset);
+        fprintf(stderr, "Switch: created Oblivion.ini\n");
+    }
+    else if ((int)GetPrivateProfileIntA("Switch", "iPresetVersion", 0, kIni) < iVersion)
+    {
+        ApplyPresetUpdate(kPreset);
+        fprintf(stderr, "Switch: applied preset version %d\n", iVersion);
+    }
+}
 
     bool SwapProfile(bool abDocked)
     {
         AutoSize(abDocked);
+        // The file's own values throughout, the profile name included: a session override is this run's, not the
+        // profile's.
+        port::SetIniFileOnly(true);
         std::string kFrom = ActiveProfile(), kTo = abDocked ? "docked" : "handheld";
         if (kFrom == kTo)
+        {
+            port::SetIniFileOnly(false);
             return false;
+        }
         // The outgoing values to their section, then the incoming ones (where it has them) over the main sections.
         for (const std::string& kName : g_kProfileKeys)
         {
@@ -260,6 +273,7 @@ namespace nx
                     kValue.c_str(), kIni);
         }
         WritePrivateProfileStringA("Switch", "sProfile", kTo.c_str(), kIni);
+        port::SetIniFileOnly(false);
         fprintf(stderr, "Switch: %s profile active\n", kTo.c_str());
         return true;
     }
@@ -282,6 +296,18 @@ namespace nx
     bool DockForced()
     {
         return g_bForcedDocked;
+    }
+
+    void SessionPreset()
+    {
+        int iCount = 0;
+        for (const PresetLine& k : ReadPreset(kPresetPath))
+            if (!k.bDocked && k.kSection != "Switch")
+            {
+                port::SetSessionIni(k.kSection.c_str(), k.kKey.c_str(), k.kValue.c_str());
+                iCount++;
+            }
+        fprintf(stderr, "Switch: handheld preset for this run, %d values\n", iCount);
     }
 
     void ApplyDockProfile()

@@ -77,6 +77,13 @@ struct BSBatchRenderer
     // Name src: inferred.
     // FUNCTION PC1.2.1 0x007F6BF0 XB1.2.1 0x82711DF8 PC1.2 0x00805E80 PC1.1 0x008B9780 PC1.0 0x008B9570 XB1.0 ?.
     void RenderGeometryPass(NiGeometry* apGeometry, NiD3DShader* apShader, NiD3DPass* apPass, bool abApplyStates);
+#ifdef VIBLIVION
+    // LandFuse: RenderShadowLightPassList for the LANDAD_A and LAND2xDIFF_A lists, a land chunk's run of layer passes
+    // drawn as one.
+    void RenderLandLayerListFused(BSTPersistentList<NiTPointerAllocator<unsigned int >, BSShaderProperty::RenderPass * >* apQueue, UInt16 ausPass);
+    // RenderGeometryPass without the draw.
+    void PrepareGeometryPass(NiGeometry* apGeometry, NiD3DShader* apShader, NiD3DPass* apPass);
+#endif
 
     NiTexture** apTextures;           // 00. Name src: inferred
 };

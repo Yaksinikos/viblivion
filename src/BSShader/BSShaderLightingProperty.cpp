@@ -1,5 +1,8 @@
 // File src: FNV PDB (d:/_fallout3/platforms/common/code/bsshader/bsshaderlightingproperty.cpp).
 #include "BSShader/BSShaderProperty.h"
+#ifdef VIBLIVION
+#include "RenderThread.h"
+#endif
 #include "BSShader/TallGrassGroup.h"
 #include "BSShader/DistantLODGroup.h"
 #include "BSShader/BSTextureManager.h"
@@ -202,6 +205,9 @@ void BSShaderLightingProperty::CopyMembers(BSShaderLightingProperty* pDest, NiCl
 // FUNCTION PC1.2.1 0x007EE720 XB1.2.1 0x82706D98 PC1.2 0x007FD970 PC1.1 0x0088FAC0 PC1.0 0x00880740 XB1.0 ?.
 void BSShaderLightingProperty::RemoveLight(ShadowSceneLight* apSSLight)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks kLights while it draws
+#endif
     kLights.Remove(apSSLight);
     iLastRenderPassState = 0;
 }
@@ -341,6 +347,9 @@ bool BSShaderLightingProperty::IsAttachedToLight(ShadowSceneLight* apSSLight, co
 // FUNCTION PC1.2.1 0x007ECEC0 XB1.2.1 0x82705500 PC1.2 0x007FC0C0 PC1.1 0x0088E3B0 PC1.0 0x0087F070 XB1.0 ?.
 void BSShaderLightingProperty::ResortLights(NiBound* apObjBound)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks kLights while it draws
+#endif
     NiTListItem<ShadowSceneLight*>* pPos = kLights.GetHeadPos();
     bool bMoved = false;
     if (!pPos)
@@ -418,6 +427,9 @@ UInt16 BSShaderLightingProperty::GetNumberofLights()
 // FUNCTION PC1.2.1 0x007EE330 XB1.2.1 0x82706008 PC1.2 0x007FD530 PC1.1 0x0088F660 PC1.0 0x008802E0 XB1.0 ?.
 void BSShaderLightingProperty::AttachLight(ShadowSceneLight* apSSLight, const NiBound* apObjBound)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_LIGHTS);   // the render thread walks kLights while it draws
+#endif
     NiTListItem<ShadowSceneLight*>* pFarther;
     if (!IsAttachedToLight(apSSLight, apObjBound, &pFarther))
     {
