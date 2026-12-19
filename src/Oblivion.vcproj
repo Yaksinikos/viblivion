@@ -2157,6 +2157,10 @@
 				>
 			</File>
 			<File
+				RelativePath="Port\Win32\UserListsWin32.cpp"
+				>
+			</File>
+			<File
 				RelativePath="Port\SDL\AudioOpenAL.cpp"
 				>
 			</File>
