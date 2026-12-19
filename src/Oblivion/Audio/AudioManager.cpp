@@ -38,6 +38,9 @@
 #endif
 #include "Port/Platform.h"
 #ifdef VIBLIVION
+#include "Port/FindOverlay.h"
+#endif
+#ifdef VIBLIVION
 #include "FpsUnlock.h"
 #endif
 #include "Oblivion/AI/Actor.h"
@@ -2190,29 +2193,56 @@ bool AudioManager::GetMediaFileName(char* apOut, UInt16 ausType)
     }
     sprintf(apOut, "%s*.mp3", acDir);
     _WIN32_FIND_DATAA kData;
+#ifdef VIBLIVION
+    // Music in a mod folder joins the pool the random pick draws from.
+    HANDLE hFind = port::FindFirstFileModA(apOut, &kData);
+#else
     HANDLE hFind = FindFirstFileA(apOut, &kData);
+#endif
     if (hFind != INVALID_HANDLE_VALUE)
     {
         SInt32 iCount = 1;
+#ifdef VIBLIVION
+        while (port::FindNextFileModA(hFind, &kData))
+            ++iCount;
+        port::FindCloseMod(hFind);
+#else
         while (FindNextFileA(hFind, &kData))
             ++iCount;
         FindClose(hFind);
+#endif
         if (iCount)
         {
             SInt32 iPick = Random() % iCount;
+#ifdef VIBLIVION
+            hFind = port::FindFirstFileModA(apOut, &kData);
+#else
             hFind = FindFirstFileA(apOut, &kData);
+#endif
             if (hFind != INVALID_HANDLE_VALUE)
             {
                 while (iPick)
                 {
                     --iPick;
+#ifdef VIBLIVION
+                    if (!port::FindNextFileModA(hFind, &kData))
+                    {
+                        port::FindCloseMod(hFind);
+                        return false;
+                    }
+#else
                     if (!FindNextFileA(hFind, &kData))
                     {
                         FindClose(hFind);
                         return false;
                     }
+#endif
                 }
+#ifdef VIBLIVION
+                port::FindCloseMod(hFind);
+#else
                 FindClose(hFind);
+#endif
                 strcpy(apOut, acDir);
                 strcat(apOut, kData.cFileName);
                 return true;
@@ -3313,7 +3343,11 @@ bool AudioManager::MediaOpen(UInt16 aiMusicType, char* apFileName, bool bForce)
         if (!GetMediaFileName(filename, aiMusicType))
             return false;
     }
+#ifdef VIBLIVION
+    if (port::AccessReadFile(filename, 0) == -1)
+#else
     if (_access(filename, 0) == -1)
+#endif
         return false;
     if (iMediaType != 8 && !strcmp(mediaFilename, filename))
         return false;

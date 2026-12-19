@@ -767,7 +767,13 @@ bool Movie::OpenBink(const char* apFileName, bool abSkipWarning, bool abPreloadB
     strcat(path, apFileName);
     UInt32 flags = 0;
     struct _stat st;
+#ifdef VIBLIVION
+    // A mod folder can supply the movie, so the preload size limit is checked against the layered file.
+    if ((abPreloadBink || abForcePreload) && port::StatReadFile(path, &st) != -1 &&
+        (st.st_size <= MoviePlayer::iPreloadSizeLimit.uValue.i || abForcePreload))
+#else
     if ((abPreloadBink || abForcePreload) && _stat(path, &st) != -1 && (st.st_size <= MoviePlayer::iPreloadSizeLimit.uValue.i || abForcePreload))
+#endif
         flags = BINKPRELOADALL;
     bool suspended = false;
 #ifdef VIBLIVION // BinkOpen allocates and starts a thread: a main thread suspended mid-allocation could deadlock it
@@ -1357,7 +1363,11 @@ void MoviePlayer::ShowStaticScreen(char* apPath)
     rhi::Device* device = (rhi::Device*)((NiD3DRenderer*)Renderer::spRenderer.m_pObject)->m_pkD3DDevice9;
     // RHI: was D3DXCreateTextureFromFileA; read the file and use the backend's loader.
     {
+#ifdef VIBLIVION
+        FILE* pFile = port::OpenReadFile(path, "rb");
+#else
         FILE* pFile = fopen(path, "rb");
+#endif
         if (!pFile)
             return;
         fseek(pFile, 0, SEEK_END);
