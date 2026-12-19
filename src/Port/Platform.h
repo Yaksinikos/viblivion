@@ -27,6 +27,13 @@ namespace port
     // or, with no key, its lines that are not assignments. Returns the bytes written, zero when nothing is listed.
     UInt32 ReadUserList(const char* apSection, const char* apKey, char* acOut, UInt32 auiSize, const char* apPath);
 #endif
+
+#ifdef VIBLIVION
+    // Read-only file operations that use the mod overlay on every build. Writes keep the plain path.
+    FILE* OpenReadFile(const char* apPath, const char* apMode);
+    int AccessReadFile(const char* apPath, int aiMode);
+    int StatReadFile(const char* apPath, struct _stat* apStat);
+#endif
 }
 
 #ifdef VIBLIVION_SDL

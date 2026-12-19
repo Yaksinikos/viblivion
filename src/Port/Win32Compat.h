@@ -1011,7 +1011,28 @@ SHORT GetKeyState(int vKey);
 #define _rmdir(p) rmdir(port::ResolvePathTemp(p))
 #define _unlink(p) unlink(port::ResolvePathTemp(p))
 #define _mkdir(p) port::MakeDirectory(p)
-#define _access(p, m) access(port::ResolvePathTemp(p), (m))
+// Existence checks, file sizes and plain reads take a mod folder's file when there is one, because port::OpenFile
+// opens from there too: a check that stayed on the Data folder would deny a file the open then finds. Anything that
+// may create or write keeps the plain path, so a mod folder never takes the game's own files.
+#ifdef __cplusplus
+namespace port
+{
+inline const char* PathFor(const char* apPath, bool abWrites)
+{
+    return abWrites ? ResolvePathTemp(apPath) : ResolveReadPathTemp(apPath);
+}
+inline int AccessFile(const char* apPath, int aiMode)
+{
+    return access(PathFor(apPath, (aiMode & 2) != 0), aiMode);  // 2 is the only mode asking about writing
+}
+inline int OpenFileFD(const char* apPath, int aiFlags, int aiMode = 0666)
+{
+    const bool bWrites = (aiFlags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND)) != 0;
+    return open(PathFor(apPath, bWrites), aiFlags, aiMode);
+}
+}  // namespace port
+#endif
+#define _access(p, m) port::AccessFile((p), (m))
 #define _getpid getpid
 #define _close close
 #define _read read
@@ -1035,7 +1056,7 @@ SHORT GetKeyState(int vKey);
 #define _S_IFREG S_IFREG
 #ifdef __cplusplus
 struct _stat : public stat {};
-inline int _stat(const char* p, struct _stat* s) { return stat(port::ResolvePathTemp(p), s); }
+inline int _stat(const char* p, struct _stat* s) { return stat(port::ResolveReadPathTemp(p), s); }
 #endif
 #define _stat32 _stat
 #define _stat64 _stat
@@ -1278,7 +1299,7 @@ typedef IUnknown* LPUNKNOWN;
 #define _CVTBUFSIZE (309 + 40)
 #define _time64(t) ((long long)time((time_t*)(t)))
 #define _putenv_s(n, v) setenv((n), (v), 1)
-#define _open(p, ...) open(port::ResolvePathTemp(p), __VA_ARGS__)
+#define _open(p, ...) port::OpenFileFD(p, __VA_ARGS__)
 #define _get_heap_handle() ((intptr_t)0)
 #define WA_INACTIVE 0
 #define WA_ACTIVE 1
