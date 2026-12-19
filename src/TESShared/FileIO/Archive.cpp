@@ -1,5 +1,9 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/FileIO/Archive.cpp).
 // Both diagnostic pushes reference the same pooled string.
+#ifdef VIBLIVION
+#include "Port/FindOverlay.h"
+#include "Port/Platform.h"
+#endif
 #include "BSShared/BSArchive.h"
 #include "Gamebryo2.0/CORELIBS/NiAnimation/NiBoneLODController.h"
 #include "Gamebryo2.0/CORELIBS/NiCollision/NiBoundingVolume.h"
@@ -302,14 +306,20 @@ bool Archive::CheckInvalidateFile(BSFileEntry* apFile, const char* apFileName)
             struct _stat stats;
 #if OBLIVION_VERSION < OBLIVION_1_2_0214
             time_t archiveTime = ArchiveFileTime;
-            if (_stat(pfilename, &stats) != -1 &&
-                stats.st_mtime > archiveTime)
+#ifdef VIBLIVION
+            if (port::StatReadFile(pfilename, &stats) != -1 && stats.st_mtime > archiveTime)
+#else
+            if (_stat(pfilename, &stats) != -1 && stats.st_mtime > archiveTime)
+#endif
 #else
             LARGE_INTEGER archiveTime;
             archiveTime.QuadPart = ArchiveFileTime;
 #ifdef VIBLIVION
-            if (LooseFileExists(pfilename) && _stat(pfilename, &stats) != -1 &&
-                stats.st_mtime > archiveTime.QuadPart)
+            // A file in a mod folder replaces the archive entry whatever its time stamp is (including mod-only
+            // files not present in Data). IsModLayerFile is cached; avoid stat when no loose/mod candidate exists.
+            const bool bLayered = port::IsModLayerFile(pfilename);
+            const bool bLoose = LooseFileExists(pfilename);
+            if (bLayered || (bLoose && port::StatReadFile(pfilename, &stats) != -1 && stats.st_mtime > archiveTime.QuadPart))
 #else
             if (_stat(pfilename, &stats) != -1 &&
                 stats.st_mtime > archiveTime.QuadPart)
@@ -1657,7 +1667,11 @@ Archive::Archive(char* apArchiveName, UInt32 aiBufferSize, bool abSecondaryArchi
     }
 
     struct _stat stats;
+#ifdef VIBLIVION
+    if (port::StatReadFile(pFileName, &stats) == -1)
+#else
     if (_stat(pFileName, &stats) == -1)
+#endif
         Warning("Could not find Archive %s to get filetime.", this->pFileName);
     ArchiveFileTime = stats.st_mtime;
 
@@ -1988,7 +2002,11 @@ UInt32 Archive::FindNewerAndInvalidate()
             char pdirectoryName[260];
             strcpy(pdirectoryName, "Data\\");
             strcat(pdirectoryName, GetDirectoryString(i));
+#ifdef VIBLIVION
+            if (port::AccessReadFile(pdirectoryName, 0) == -1)
+#else
             if (_access(pdirectoryName, 0) == -1)
+#endif
                 continue;
 
             for (UInt32 k = 0; k < pdirectory.iFiles;
@@ -2027,7 +2045,11 @@ UInt32 Archive::FindNewerAndInvalidate()
             "doesn't have directory or file strings.  This is going to be "
             "really really slow.");
         WIN32_FIND_DATAA findData;
+#ifdef VIBLIVION
+        HANDLE handle = port::FindFirstFileModA(pFileName, &findData);
+#else
         HANDLE handle = FindFirstFileA(pFileName, &findData);
+#endif
         if (handle == INVALID_HANDLE_VALUE)
         {
             Warning("Could not find Archive %s to get file time.",
@@ -2035,7 +2057,11 @@ UInt32 Archive::FindNewerAndInvalidate()
         }
         else
         {
+#ifdef VIBLIVION
+            port::FindCloseMod(handle);
+#else
             FindClose(handle);
+#endif
         }
         InvalidateOlderFilesByPath(sLocalMasterPath.uValue.str, "",
             &findData.ftLastWriteTime);
@@ -2055,7 +2081,11 @@ UInt32 Archive::InvalidateOlderFilesByPath(const char* apBasePath,
     strcat(ppath, "*.*");
 
     WIN32_FIND_DATAA findData;
+#ifdef VIBLIVION
+    HANDLE handle = port::FindFirstFileModA(ppath, &findData);
+#else
     HANDLE handle = FindFirstFileA(ppath, &findData);
+#endif
     if (handle == INVALID_HANDLE_VALUE)
         return 0;
 
@@ -2089,8 +2119,13 @@ UInt32 Archive::InvalidateOlderFilesByPath(const char* apBasePath,
                 ++bcontinue;
         }
     }
+#ifdef VIBLIVION
+    while (port::FindNextFileModA(handle, &findData));
+    port::FindCloseMod(handle);
+#else
     while (FindNextFileA(handle, &findData));
     FindClose(handle);
+#endif
     return bcontinue;
 }
 

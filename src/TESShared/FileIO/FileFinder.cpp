@@ -1,4 +1,7 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/TES Shared/FileIO/FileFinder.cpp).
+#ifdef VIBLIVION
+#include "Port/Platform.h"
+#endif
 #include "BSShared/BSArchive.h"
 #include "TESShared/FileIO/BSFileLoader.h"
 #include "Gamebryo2.0/CORELIBS/NiMain/NiObject.h"
@@ -49,6 +52,7 @@
 #include "TESShared/TESTexture.h"
 #include "TESShared/BSTexturePalette.h"
 #ifdef VIBLIVION
+#include "Port/FindOverlay.h"
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -141,7 +145,7 @@ int LooseFileExists(const char* apPath)
 static int CachedAccess(const char* apPath)
 {
     if (!strchr(apPath, '\\') || strchr(apPath, ':') || apPath[0] == '\\' || !_strnicmp(apPath, "saves", 5))
-        return _access(apPath, 0);
+        return port::AccessReadFile(apPath, 0);
     std::string k(apPath);
     for (size_t i = 0; i < k.size(); ++i)
         k[i] = k[i] == '/' ? '\\' : (char)tolower((unsigned char)k[i]);
@@ -151,7 +155,8 @@ static int CachedAccess(const char* apPath)
     ReleaseSRWLockShared(&g_kAccessLock);
     if (iResult != 1)
         return iResult;
-    iResult = LooseFileExists(apPath) ? _access(apPath, 0) : -1;
+    // A mod-only loose file is not in the Data listing, but the overlay still answers for it.
+    iResult = (LooseFileExists(apPath) || port::IsModLayerFile(apPath)) ? port::AccessReadFile(apPath, 0) : -1;
     AcquireSRWLockExclusive(&g_kAccessLock);
     if (g_kAccessCache.size() < 200000)
         g_kAccessCache[k] = iResult;
@@ -246,6 +251,24 @@ FileFinder::FILE_LOCATION FileFinder::LookForFile(char* apFilePath, UInt32 aiFla
 // FUNCTION PC1.2.1 0x00431800 XB1.2.1 0x82148C98 PC1.2 0x004315B0 PC1.1 0x00431930 PC1.0 0x004319E0 XB1.0 ?.
 FileFinder::FILE_LOCATION FileFinder::LookForFile(char* apFilePath, UInt32 aiFlags, UInt32 aiArchiveType)
 {
+#ifdef VIBLIVION
+    // A mod folder file wins over the archive copy of it without waiting for the archive to be invalidated.
+    if (!(aiFlags & SKIP_CWD))
+    {
+        if (port::IsModLayerFile(apFilePath))
+            return HARDDRIVE;
+        // Many callers pass asset paths without the Data\ prefix (e.g. "Textures\..."); check the Data-relative
+        // mod location too so mod-only loose files are not hidden by the BSA.
+        if (apFilePath && *apFilePath && _strnicmp(apFilePath, "Data\\", 5) &&
+            _strnicmp(apFilePath, "Data/", 5) && !(apFilePath[0] && apFilePath[1] == ':'))
+        {
+            char acDataPath[260];
+            snprintf(acDataPath, sizeof(acDataPath), "Data\\%s", apFilePath);
+            if (port::IsModLayerFile(acDataPath))
+                return HARDDRIVE;
+        }
+    }
+#endif
     if (!(aiFlags & SKIP_ARCHIVE) && ArchiveManager::FindFile(apFilePath, (ARCHIVE_TYPE)aiArchiveType))
         return ARCHIVE;
     if (!(aiFlags & SKIP_CWD) && _access(apFilePath, 0) != -1)
@@ -326,10 +349,18 @@ BSSimpleList<const char*>* FileFinder::BuildSingleFileList(const char* apSearchN
     if (ArchiveManager::bInvalidateOlderFiles.uValue.b)
     {
         WIN32_FIND_DATAA kData;
+#ifdef VIBLIVION
+        HANDLE hFind = port::FindFirstFileModA(apSearchName, &kData);
+#else
         HANDLE hFind = FindFirstFileA(apSearchName, &kData);
+#endif
         if (hFind != INVALID_HANDLE_VALUE)
         {
+#ifdef VIBLIVION
+            port::FindCloseMod(hFind);
+#else
             FindClose(hFind);
+#endif
             bFound = true;
         }
     }
@@ -441,7 +472,11 @@ BSSimpleList<const char*>* FileFinder::BuildFileList(const char* apSearchName, c
     if (ArchiveManager::bInvalidateOlderFiles.uValue.b)
     {
         WIN32_FIND_DATAA fileData;
+#ifdef VIBLIVION
+        HANDLE hfile = port::FindFirstFileModA(apSearchName, &fileData);
+#else
         HANDLE hfile = FindFirstFileA(apSearchName, &fileData);
+#endif
         if (hfile != INVALID_HANDLE_VALUE)
         {
             UInt32 iPathSize = strlen(apBaseFilename);
@@ -460,8 +495,13 @@ BSSimpleList<const char*>* FileFinder::BuildFileList(const char* apSearchName, c
                     plist->AddHead(pfound);
                 }
             }
+#ifdef VIBLIVION
+            while (port::FindNextFileModA(hfile, &fileData));
+            port::FindCloseMod(hfile);
+#else
             while (FindNextFileA(hfile, &fileData));
             FindClose(hfile);
+#endif
         }
     }
     ArchiveManager::AddToFileList(plist, apSearchName, apBaseFilename, (ARCHIVE_TYPE)aiArchiveType);
@@ -516,12 +556,20 @@ bool BSArchiveFileFinder_GetFileTime(const char* path, FILETIME* fileTime,
     Archive* archive = ArchiveManager::GetArchiveForFile(path, (ARCHIVE_TYPE)typeMask);
     if (archive)
         path = archive->pFileName;
+#ifdef VIBLIVION
+    HANDLE find = port::FindFirstFileModA(path, &findData);
+#else
     HANDLE find = FindFirstFileA(path, &findData);
+#endif
     if (find != INVALID_HANDLE_VALUE)
     {
         fileTime->dwLowDateTime = findData.ftLastWriteTime.dwLowDateTime;
         fileTime->dwHighDateTime = findData.ftLastWriteTime.dwHighDateTime;
+#ifdef VIBLIVION
+        port::FindCloseMod(find);
+#else
         FindClose(find);
+#endif
         return true;
     }
     return false;

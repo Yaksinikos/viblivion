@@ -48,6 +48,31 @@ prefix of a Steam install. Elsewhere they go in the game folder. A folder an ear
 (~/.local/share/viblivion, macOS ~/Library/Application Support/viblivion) is still used, and VIBLIVION_USER_DIR
 overrides all of these.
 
+## Mods
+
+On Linux, macOS and Switch every mod gets a folder of its own holding the game's folders (Meshes, Textures, Sound,
+plugins as well). They go in a Mods folder next to Data; VIBLIVION_MODS points somewhere else instead. The mod list
+picks the ones to load, one per line, in load order. It lives in a Modlist.ini next to Oblivion.ini, or in
+Oblivion.ini itself while no Modlist.ini is there:
+
+```ini
+[Mods]
+; one line per mod folder, later lines override earlier ones
+Mod=my first mod
+Mod=/home/me/mods/unfinished quest
+```
+
+Names without a slash are subfolders of that Mods folder; paths with a slash are relative to it unless they are
+absolute (/ on POSIX, sdmc:/ on Switch, or ~/ for the home folder). A mod that is not listed loads nothing, so
+uninstalling is deleting its folder and toggling is putting a ';' or a '#' in front of its line. An empty Modlist.ini
+loads no mod even when Oblivion.ini names some. A listed mod folder wins over the game's own loose files and over the
+.bsa archives, and it stays read-only: saves and INI files still go where they went before. Reordering or adding a mod
+folder takes effect on the next start.
+
+A mod folder also answers a search that asks for several files at once, the way the engine looks up a wildcard texture,
+a sound folder or a plugin. Its files join the listing and a name it supplies hides the same name below Data, so a mod
+adding to a random sound or a loose mesh folder works without touching the game's files.
+
 ## Settings
 
 Most settings change in-game, in the Video and Controls menus. Oblivion.ini keys added by the port:
