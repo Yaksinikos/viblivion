@@ -46,7 +46,7 @@ VIBLIVION-README.txt with the steps. Every platform needs Vulkan 1.2.
 Saves, Oblivion.ini and Plugins.txt are the original game's: My Games\Oblivion on Windows, and on Linux the Steam Proton
 prefix of a Steam install. Elsewhere they go in the game folder. A folder an earlier build made
 (~/.local/share/viblivion, macOS ~/Library/Application Support/viblivion) is still used, and VIBLIVION_USER_DIR
-overrides all of these.
+overrides all of these. VIBLIVION_VOICE_DEBUG=1 enables voice path debug logging; unset or 0 keeps it quiet.
 
 ## Settings
 
