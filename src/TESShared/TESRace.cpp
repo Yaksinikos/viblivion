@@ -409,6 +409,21 @@ TESRace::~TESRace()
     ClearData();
 }
 
+#ifdef VIBLIVION
+// The editor ID of the race, kept so the voice lookup can use the shipped English folder names when FULL is
+// localized. The base class has a no-op setter and an empty getter, so a race ignored its DIDE subrecord before.
+const char* TESRace::GetFormEditorID()
+{
+    return cFormEditorID.c_str();
+}
+
+bool TESRace::SetFormEditorID(const char* apEditorID)
+{
+    cFormEditorID.Set(apEditorID, 0);
+    return true;
+}
+#endif
+
 // Name src: OR PDB.
 // FUNCTION PC1.2.1 0x0052B5A0 XB1.2.1 0x82280140 PC1.2 0x0052B2B0 PC1.1 - PC1.0 - XB1.0 ?.
 void TESRace::ClearHairList()
@@ -457,6 +472,9 @@ void TESRace::ClearData()
             ppBodyTextureFiles[sex][j].ClearDataComponent();
         pTailModels[sex].ClearDataComponent();
     }
+#ifdef VIBLIVION
+    cFormEditorID.Set("", 0);
+#endif
     TESForm::ClearData();
 }
 
@@ -1009,6 +1027,12 @@ void TESRace::Copy(TESForm* apCopy)
     if (!prace)
         return;
     CopyAllComponents(apCopy);
+#ifdef VIBLIVION
+    // Set unconditionally: the accessor reports an empty string when the source has no id, and setting an empty
+    // string frees the target's buffer, so a target that already carried an id loses it when the source has none.
+    // Testing the member only says whether it holds a buffer, which is not the same question.
+    SetFormEditorID(prace->GetFormEditorID());
+#endif
     pVoiceRace[0] = prace->GetVoiceRace(SEX_MALE);
     pVoiceRace[1] = prace->GetVoiceRace(SEX_FEMALE);
     pDefaultHair[0] = prace->pDefaultHair[0];

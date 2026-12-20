@@ -65,6 +65,9 @@ DialogMenu::DialogMenu()
     bPayfine = false;
     bJailTime = false;
     bServiceMenu = false;
+#ifdef VIBLIVION
+    bDisabledClosing = false;
+#endif
     iSpeakingMode = 1;
 }
 
@@ -208,7 +211,25 @@ extern SettingT<GameSettingCollection> fDialogSpeachDelay;
 // FUNCTION PC1.2.1 0x0059F640 XB1.2.1 0x82306980 PC1.2 0x0059F4F0 PC1.1 0x00591F80 PC1.0 0x00592180 XB1.0 ?.
 void DialogMenu::DoIdle()
 {
+#ifdef VIBLIVION  // Disable() (console or a script) deletes the speaker's AI process while this menu is up: end the conversation once
+    BaseProcess* pspeakerProcess = pSpeaker ? pSpeaker->GetCurrentAIProcess() : 0;
+    if (pSpeaker && !pspeakerProcess)
+    {
+        if (!bDisabledClosing)
+        {
+            bDisabledClosing = true;
+            bDialogActive = 0;
+            DialogMenu::Close();
+        }
+        else if (xFadeState != Menu::FADING_OUT)
+        {
+            StartFadeOut();
+        }
+    }
+    TESGameSoundHandle* phandle = pspeakerProcess ? (TESGameSoundHandle*)pspeakerProcess->GetSoundHandle(ACTOR_SOUND_HANDLE_VOICE) : 0;
+#else
     TESGameSoundHandle* phandle = (TESGameSoundHandle*)pSpeaker->GetCurrentAIProcess()->GetSoundHandle(ACTOR_SOUND_HANDLE_VOICE);
+#endif
     Interface::enumMenus etop = Interface::GetTopMenuID();
     if (etop != 0x3F1 && etop != 0x3F0 && etop != 0x40D && etop != 0x404 && etop != 0x40B && etop != 0x419 && iZooming >= 0)
     {
@@ -231,7 +252,11 @@ void DialogMenu::DoIdle()
         phandle->Play(false);
         g_bDialogVoicePaused = false;
     }
+#ifdef VIBLIVION
+    if (pSpeaker && pspeakerProcess)
+#else
     if (pSpeaker)
+#endif
     {
         pSpeaker->UpdateActorInDialogue(0.0f, 0);
         pPlayer->UpdateCamera(0);
@@ -254,8 +279,13 @@ void DialogMenu::DoIdle()
         pPlayer->FocusOnActor(pSpeaker, g_fDialogZoomProgress, false);
     else
         pPlayer->FocusOnActor(pSpeaker, g_fDialogZoomProgress, true);
+#ifdef VIBLIVION
+    if (!pSpeaker || !pspeakerProcess)
+        return;
+#else
     if (!pSpeaker)
         return;
+#endif
     if (pTopics->GetFloat(Tile::eVisible) != 1.0f)
         return;
     if (iSpeakingMode == 3)
@@ -329,6 +359,10 @@ void DialogMenu::UpdateText()
     DialogueResponse* presponse = ptopic ? ptopic->GetCurrentResponse() : 0;
     if (presponse)
     {
+#ifdef VIBLIVION
+        if (!pSpeaker || !pSpeaker->GetCurrentAIProcess())
+            return;
+#endif
         pSpeaker->UpdateActorInDialogue(0.0f, presponse);
         iSpeakingMode = 2;
         fSpeakingTimer = 2.0f;
@@ -357,6 +391,21 @@ extern SettingT<GameSettingCollection> fAIGreetingTimer;
 // FUNCTION PC1.2.1 0x0059F010 XB1.2.1 0x82305CA0 PC1.2 0x0059EEC0 PC1.1 0x00591960 PC1.0 0x00591B60 XB1.0 ?.
 void DialogMenu::DoClick(SInt32 aiID, Tile* apTarget)
 {
+#ifdef VIBLIVION
+    if (pSpeaker && !pSpeaker->GetCurrentAIProcess())
+    {
+        if (!bDisabledClosing)
+        {
+            if (aiID == 3 || aiID == 0xA)
+                InterfaceManager::PlayMenuSound(MENU_SOUND_CANCEL);
+            bDisabledClosing = true;
+            bDialogActive = 0;
+            DialogMenu::Close();
+            xLastTopic.Free(0);
+        }
+        return;
+    }
+#endif
     if ((SInt32)aiID >= 100)
     {
         xLastTopic = apTarget->GetString(Tile::eString);
@@ -571,6 +620,9 @@ void DialogMenu::Close()
     DialogMenu* menu = (DialogMenu*)tile->GetMenu();
     if (!menu)
         return;
+#ifdef VIBLIVION
+    menu->bDisabledClosing = true;
+#endif
     menu->iZooming = -1;
     menu->fElapsedTime = 0.0f;
     Actor* speaker = menu->pSpeaker;
@@ -591,6 +643,9 @@ void DialogMenu::Close()
         ClearTopicInfoPointer();
     }
     speaker->StopCurrentDialogue();
+#ifdef VIBLIVION  // a disabled speaker has no AI process (see DoIdle)
+    if (speaker->GetCurrentAIProcess())
+#endif
     speaker->SetDialoguewithPlayer(0);
     pPlayer->SetDialoguewithPlayer(0);
     speaker->EndDialogue();
@@ -600,11 +655,18 @@ void DialogMenu::Close()
         if (!speaker->IsInCombat(true))
             speaker->GetCurrentAIProcess()->CheckforNewPackage(speaker, true);
     }
+#ifdef VIBLIVION
+    if (speaker->GetCurrentAIProcess())
+    {
+#endif
     if (!farewell)
         ((HighProcess*)speaker->GetCurrentAIProcess())->bSayGoodByePlayer = 1;
     else
         speaker->GetCurrentAIProcess()->ClearDialogHeadTrackTarget();
     speaker->GetCurrentAIProcess()->SetGreetingTimer(fAIGreetingTimer.uValue.f);
+#ifdef VIBLIVION
+    }
+#endif
     speaker->ClearMoveMode(0x30);
     pPlayer->ResetPlayerGreetFlag();
     if (ptopicinfo && farewell)
@@ -975,8 +1037,13 @@ void DialogMenu::EnableServiceButtons(bool abEnable)
     float fState = (float)(abEnable ? 2 : 1);
     pPersuade->Set(Tile::eVisible, fState);
     pGoodbye->Set(Tile::eVisible, fState);
+#ifdef VIBLIVION
+    if (!pSpeaker || !pSpeaker->GetCurrentAIProcess())
+        return;
+#else
     if (!pSpeaker)
         return;
+#endif
     if (pSpeaker->GetNoPersuasion())
         this->pPersuade->Set(Tile::eVisible, 1.0f);
     TESPackage* ppack = pSpeaker->GetCurrentAIProcess()->pCurrentPackage;

@@ -1163,7 +1163,9 @@ void TES::LoadInterior(TESObjectCELL* apNewInterior, const NiPoint3* apPos)
     if (poldint == apNewInterior)
     {
         UpdateCurrentGridCell(apPos, false);
+#ifndef VIBLIVION
         ShadowSceneNode::bEnableSSNCrit = false;
+#endif
         return;
     }
 #if OBLIVION_VERSION < OBLIVION_1_2_0214
@@ -1310,7 +1312,9 @@ void TES::LoadInterior(TESObjectCELL* apNewInterior, const NiPoint3* apPos)
     }
     CleanUpUnusedTextures(false);
     HUDReticle::SetEnemyActor(0);
+#ifndef VIBLIVION
     ShadowSceneNode::bEnableSSNCrit = 0;
+#endif
 }
 
 // Leaves the current interior (if any) for the exterior at a position: unloads or demotes the interior, re-centres
@@ -1462,7 +1466,9 @@ void TES::LeaveInterior(NiPoint3* apPos)
     }
     CleanUpUnusedTextures(false);
     TESWaterSystem::bForceActiveWaterTypeUpdate = true;
+#ifndef VIBLIVION
     ShadowSceneNode::bEnableSSNCrit = false;
+#endif
 }
 
 // Enters an interior cell (or leaves the interior when apCell is null): unloads or buffers the previous interior,
