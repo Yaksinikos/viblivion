@@ -48,6 +48,10 @@ prefix of a Steam install. Elsewhere they go in the game folder. A folder an ear
 (~/.local/share/viblivion, macOS ~/Library/Application Support/viblivion) is still used, and VIBLIVION_USER_DIR
 overrides all of these.
 
+The port's own start-up reports (the mod list, the archive list, the load order) go to the debugger on Windows and to
+stderr elsewhere. VIBLIVION_PORT_LOG=1 also appends them to PortLog.txt in the folder the game runs from; the
+variable can name another file instead, and 0 leaves the file out.
+
 ## Mods
 
 On Linux, macOS, Windows and Switch every mod gets a folder of its own holding the game's folders (Meshes, Textures,
