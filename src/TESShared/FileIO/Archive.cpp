@@ -648,6 +648,30 @@ static void ClaimMasterTypes(Archive* apArchive, const char* apName)
         }
     }
 }
+
+// The plugin names Loadorder.ini lists, from both sections: ESM first, then ESP, so that neither section hides the
+// other. One list holds them all, and the count says whether the file names anything at all.
+static UInt32 ReadLoadorderPlugins(char* apPlugins, UInt32 auiSize, const char* apOrderFile)
+{
+    UInt32 uiPlugins = 0;
+    apPlugins[0] = 0;
+    for (SInt32 iPass = 0; iPass < 2; iPass++)
+    {
+        char acSection[0x2000];
+        if (!port::ReadUserList(iPass ? "ESP" : "ESM", 0, acSection, sizeof(acSection), apOrderFile))
+            continue;
+        for (char* p = acSection; *p; p += strlen(p) + 1)
+        {
+            UInt32 uiNameLen = (UInt32)strlen(p) + 1;
+            if (uiPlugins + uiNameLen + 1 > auiSize)
+                break;
+            memcpy(apPlugins + uiPlugins, p, uiNameLen);
+            uiPlugins += uiNameLen;
+            apPlugins[uiPlugins] = 0;
+        }
+    }
+    return uiPlugins;
+}
 #endif
 
 // Name src: OR PDB.
@@ -703,6 +727,18 @@ bool ArchiveManager::OpenMasterArchives()
         uiArchives = port::ReadUserList("BSA", 0, acArchives, sizeof(acArchives), acArchivesFile);
     char acOrderFile[0x104];
     bool bOrderFile = port::UserFilePath("Loadorder.ini", acOrderFile, sizeof(acOrderFile));
+    // The file stands in for Plugins.txt only when it names a plugin, which is what Main.cpp requires before it
+    // loads anything. A Loadorder.ini that was created and never filled in therefore keeps Plugins.txt here as well:
+    // the plugins and their archives have to come from the same page, or neither of them works.
+    char acPlugins[0x4000];
+    UInt32 uiPlugins = 0;
+    if (bOrderFile)
+        uiPlugins = ReadLoadorderPlugins(acPlugins, sizeof(acPlugins), acOrderFile);
+    if (bOrderFile && !uiPlugins)
+    {
+        bOrderFile = false;
+        PortLog("archives: Loadorder.ini names no plugin, so Plugins.txt is used\n");
+    }
     // the file's own room stands in for the length of a list that is stored with separators between its entries
     UInt32 uiListSize = uiArchives ? (UInt32)sizeof(acArchives)
         : (UInt32)strlen(ArchiveManager::sMasterArchiveList.uValue.str);
@@ -745,7 +781,7 @@ bool ArchiveManager::OpenMasterArchives()
     FILE* pPlugins = NULL;
     if (bOrderFile)
     {
-        SendInitFlowMessage("Loadorder.ini present, skipping Plugins.txt for plugin BSAs");
+        PortLog("archives: Loadorder.ini is the plugin order, skipping Plugins.txt for plugin BSAs\n");
     }
     else
         pPlugins = fopen(pPluginsTxtPath, "r");
@@ -901,73 +937,52 @@ bool ArchiveManager::OpenMasterArchives()
 
 #ifdef VIBLIVION
     // Those archives are named after Plugins.txt lines, so a Loadorder.ini, which replaces that file, has to name
-    // them instead. Both sections are used, and a .esm gets its archives too: retail looks only for .esp here.
+    // them instead. Both sections are used, and a .esm gets its archives too: retail looks only for .esp here. The
+    // names were read when the file was accepted, so a file that lists nothing cannot reach here.
     if (bOrderFile)
     {
-        // Both sections name plugins, and one list holds them so that neither section hides the other.
-        char acPlugins[0x4000];
-        UInt32 uiPlugins = 0;
-        acPlugins[0] = 0;
-        for (SInt32 iPass = 0; iPass < 2; iPass++)
+        for (char* p = acPlugins; *p; p += strlen(p) + 1)
         {
-            char acSection[0x2000];
-            if (!port::ReadUserList(iPass ? "ESP" : "ESM", 0, acSection, sizeof(acSection), acOrderFile))
+            char acPlugin[260];
+            size_t uiNameLen = strlen(p);
+            // Trim whitespace defensively.
+            while (uiNameLen > 0 && (p[uiNameLen - 1] == ' ' || p[uiNameLen - 1] == '\t' || p[uiNameLen - 1] == '\r' || p[uiNameLen - 1] == '\n'))
+                uiNameLen--;
+            if (uiNameLen == 0 || uiNameLen >= sizeof(acPlugin))
+            {
+                if (uiNameLen >= sizeof(acPlugin))
+                    PortLog("archives: plugin name too long, skipping \"%s\"\n", p);
                 continue;
-            for (char* p = acSection; *p; p += strlen(p) + 1)
+            }
+            memcpy(acPlugin, p, uiNameLen);
+            acPlugin[uiNameLen] = 0;
+            char* pext = NULL;
+            if (uiNameLen > 4 && _stricmp(acPlugin + uiNameLen - 4, ".esp") == 0)
+                pext = acPlugin + uiNameLen - 4;
+            else if (uiNameLen > 4 && _stricmp(acPlugin + uiNameLen - 4, ".esm") == 0)
+                pext = acPlugin + uiNameLen - 4;
+            if (!pext)
+                continue;
+            // The wildcard is added to the name without its extension rather than over the extension, so the
+            // listed name is never one character longer than the space that was checked for it.
+            char acFound[260];
+            if (snprintf(acFound, sizeof(acFound), "Data\\%.*s*.bsa", (int)(uiNameLen - 4), acPlugin) >= (int)sizeof(acFound))
+                continue;
+            struct _finddata64i32_t kData;
+            intptr_t hFound = port::FindFirstFileModI64(acFound, &kData);
+            if (hFound == -1)
+                continue;
+            do
             {
-                UInt32 uiNameLen = (UInt32)strlen(p) + 1;
-                if (uiPlugins + uiNameLen + 1 > sizeof(acPlugins))
+                size_t uiCur = strlen(pstring);
+                size_t uiAdd = strlen(kData.name);
+                if (uiCur + uiAdd + 3 >= 0x8000)
                     break;
-                memcpy(acPlugins + uiPlugins, p, uiNameLen);
-                uiPlugins += uiNameLen;
-                acPlugins[uiPlugins] = 0;
+                if (uiCur > 0) strcat(pstring, ", ");
+                strcat(pstring, kData.name);
             }
-        }
-        if (uiPlugins)
-        {
-            for (char* p = acPlugins; *p; p += strlen(p) + 1)
-            {
-                char acPlugin[260];
-                size_t uiNameLen = strlen(p);
-                // Trim whitespace defensively.
-                while (uiNameLen > 0 && (p[uiNameLen - 1] == ' ' || p[uiNameLen - 1] == '\t' || p[uiNameLen - 1] == '\r' || p[uiNameLen - 1] == '\n'))
-                    uiNameLen--;
-                if (uiNameLen == 0 || uiNameLen >= sizeof(acPlugin))
-                {
-                    if (uiNameLen >= sizeof(acPlugin))
-                        SendInitFlowMessage("Loadorder.ini plugin name too long, skipping");
-                    continue;
-                }
-                memcpy(acPlugin, p, uiNameLen);
-                acPlugin[uiNameLen] = 0;
-                char* pext = NULL;
-                if (uiNameLen > 4 && _stricmp(acPlugin + uiNameLen - 4, ".esp") == 0)
-                    pext = acPlugin + uiNameLen - 4;
-                else if (uiNameLen > 4 && _stricmp(acPlugin + uiNameLen - 4, ".esm") == 0)
-                    pext = acPlugin + uiNameLen - 4;
-                if (!pext)
-                    continue;
-                // The wildcard is added to the name without its extension rather than over the extension, so the
-                // listed name is never one character longer than the space that was checked for it.
-                char acFound[260];
-                if (snprintf(acFound, sizeof(acFound), "Data\\%.*s*.bsa", (int)(uiNameLen - 4), acPlugin) >= (int)sizeof(acFound))
-                    continue;
-                struct _finddata64i32_t kData;
-                intptr_t hFound = port::FindFirstFileModI64(acFound, &kData);
-                if (hFound == -1)
-                    continue;
-                do
-                {
-                    size_t uiCur = strlen(pstring);
-                    size_t uiAdd = strlen(kData.name);
-                    if (uiCur + uiAdd + 3 >= 0x8000)
-                        break;
-                    if (uiCur > 0) strcat(pstring, ", ");
-                    strcat(pstring, kData.name);
-                }
-                while (port::FindNextFileModI64(hFound, &kData) == 0);
-                port::FindCloseModI64(hFound);
-            }
+            while (port::FindNextFileModI64(hFound, &kData) == 0);
+            port::FindCloseModI64(hFound);
         }
     }
 #endif

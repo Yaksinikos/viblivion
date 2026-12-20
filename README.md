@@ -100,6 +100,9 @@ Unofficial Oblivion Patch.esp
 Order of Spellcraft - Legacy of Blue Sea.esp
 ```
 
+Only a page that names a plugin replaces Plugins.txt. When both sections are empty the file is ignored and Plugins.txt
+stays in charge, which the port reports, so the plugins and their archives always come from the same page.
+
 A master stays ahead of the plugins that use it whatever the page says, and a listed name with no file behind it is
 reported and skipped. Oblivion.esm is loaded first of the listed files: the player and the form it is built from are
 read back from the IDs of that file, so a page starting with another master still loads Oblivion.esm before it, and
