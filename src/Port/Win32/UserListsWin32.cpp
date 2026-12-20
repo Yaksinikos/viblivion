@@ -322,6 +322,10 @@ static bool DataRemainder(const std::string& akPath, std::string& akRemainder)
     return !akRemainder.empty();
 }
 
+// The layer entry standing in for a resolved Data path, or empty. abFolder asks for a folder: a file of the same
+// name does not hide a folder in the layers below it. Any entry answers a file probe, because a mod is allowed to
+// ship a folder where Data has a file of that name, and the POSIX port treats it as a hit; matching that keeps the
+// two platforms resolving the same mod setup to the same file.
 static std::string LayerPath(const std::string& akRemainder, bool abFolder)
 {
     for (size_t i = g_kModLayers.size(); i-- > 0;)
@@ -330,8 +334,7 @@ static std::string LayerPath(const std::string& akRemainder, bool abFolder)
         DWORD uiAttrs = GetFileAttributesA(kPath.c_str());
         if (uiAttrs == INVALID_FILE_ATTRIBUTES)
             continue;
-        bool bFolder = (uiAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        if (bFolder == abFolder)
+        if (!abFolder || (uiAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0)
             return kPath;
     }
     return std::string();
