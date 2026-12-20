@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
@@ -142,12 +143,6 @@ static bool IsAbsolute(const std::string& akPath)
 {
     return !akPath.empty() && (akPath[0] == '\\' || akPath[0] == '/' || (akPath.size() > 1 && akPath[1] == ':') ||
                                StartsWithNoCase(akPath.c_str(), "sdmc:"));
-}
-
-static bool IsDirectory(const std::string& akPath)
-{
-    DWORD uiAttrs = GetFileAttributesA(akPath.c_str());
-    return uiAttrs != INVALID_FILE_ATTRIBUTES && (uiAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
 static std::string HomeDir()
