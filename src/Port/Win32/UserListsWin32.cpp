@@ -211,6 +211,10 @@ static std::vector<std::string> ReadSectionLines(const char* apPath, const char*
     return kLines;
 }
 
+// The entries and their separators, followed by the extra NUL that ends the block. The return value counts the
+// entry bytes only, so a missing file, a missing section and a section that holds no line all read as nothing
+// listed: callers test it to decide whether the user listed anything, and an empty section must not win over the
+// list built into the game. Same contract as the POSIX port.
 static UInt32 CopyList(const std::vector<std::string>& akItems, char* acOut, UInt32 auiSize)
 {
     if (!acOut || auiSize < 2)
@@ -221,12 +225,18 @@ static UInt32 CopyList(const std::vector<std::string>& akItems, char* acOut, UIn
         const std::string& akItem = akItems[i];
         UInt32 uiNeed = (UInt32)akItem.size() + 1;
         if (uiPos + uiNeed + 1 > auiSize)
-            break;
+        {
+            // Out of room: the block is still terminated, and a full buffer reports the truncated entries.
+            acOut[uiPos] = 0;
+            if (uiPos + 1 < auiSize)
+                acOut[uiPos + 1] = 0;
+            return auiSize - 2;
+        }
         memcpy(acOut + uiPos, akItem.c_str(), uiNeed);
         uiPos += uiNeed;
     }
-    acOut[uiPos++] = 0;
-    if (uiPos == 1)
+    acOut[uiPos] = 0;
+    if (uiPos == 0 && auiSize > 1)
         acOut[1] = 0;
     return uiPos;
 }
