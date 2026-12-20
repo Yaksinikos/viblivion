@@ -165,6 +165,9 @@ public:
     bool bJailTime;                     // 95. Name src: OR PDB
     bool bServiceMenu;                     // 96. Name src: OR PDB
     bool IsDialogMenuVisibleOnScreen;                    // 97. Name src: OR PDB
+#ifdef VIBLIVION
+    bool bDisabledClosing;
+#endif
     // Name & args & locals src: OR PDB.
     // FUNCTION PC1.2.1 0x0059ED30 XB1.2.1 0x82305460 PC1.2 0x0059EBE0 PC1.1 0x00591690 PC1.0 0x00591890 XB1.0 ?.
     static Tile* Create(Actor* apSpeaker, TESTopic* apGreetTopic);

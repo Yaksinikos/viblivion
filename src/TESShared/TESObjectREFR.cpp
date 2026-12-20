@@ -4868,7 +4868,15 @@ float TESObjectREFR::VoiceSoundFunction(TESTopic* apTopic, Actor* apTarget, bool
             DialogueResponse* pResponse = pVoice->GetCurrentResponse();
             if (pResponse)
             {
+#ifdef VIBLIVION
+                // See the same guard in Actor::Say: a response with no built voice name has no string at all.
+                if (!pResponse->GetVoice().m_data)
+                    wavFileName[0] = 0;
+                else
+                    BSstrcpy(wavFileName, pResponse->GetVoice().m_data);
+#else
                 BSstrcpy(wavFileName, pResponse->GetVoice().m_data);
+#endif
                 TESGameSoundHandle* sound;
                 if (!abPlayerhead && Get3D())
                 {

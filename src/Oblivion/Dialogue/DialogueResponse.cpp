@@ -23,7 +23,12 @@
 // FUNCTION PC1.2.1 0x006B8460 XB1.2.1 ? PC1.2 0x006B7E40 PC1.1 0x0069EEE0 PC1.0 0x0069EEE0 XB1.0 ?.
 UInt16 DialogueResponse::GetSaveSize()
 {
+#ifdef VIBLIVION
+    // ByteLength counts an absent string as zero, which is what a response without a voice name contributes.
+    UInt8 voiceLength = (UInt8)cVoice.ByteLength();
+#else
     UInt8 voiceLength = (UInt8)strlen(cVoice.m_data);
+#endif
     UInt8 textLength = (UInt8)strlen(cText.m_data);
     UInt16 size = (UInt16)textLength + (UInt16)voiceLength;
     size += 10;
@@ -57,7 +62,12 @@ void DialogueResponse::SaveGame()
     pSaveLoadGame->SaveGameData(&ctextLength, 1);
     if (ctextLength)
         pSaveLoadGame->SaveGameData(this->cText.m_data, ctextLength);
+#ifdef VIBLIVION
+    // Same as in GetSaveSize: no voice name is a zero-length string, not a null pointer to count.
+    UInt8 cvoiceLength = (UInt8)cVoice.ByteLength();
+#else
     UInt8 cvoiceLength = (UInt8)strlen(cVoice.m_data);
+#endif
     pSaveLoadGame->SaveGameData(&cvoiceLength, 1);
     if (cvoiceLength)
         pSaveLoadGame->SaveGameData(this->cVoice.m_data, cvoiceLength);

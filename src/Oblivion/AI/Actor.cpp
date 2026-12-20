@@ -3864,7 +3864,16 @@ float Actor::VoiceSoundFunction(TESTopic* apTopic, Actor* apTarget, bool abPlaye
             DialogueResponse* pResponse = pVoice->GetCurrentResponse();
             if (pResponse)
             {
+#ifdef VIBLIVION
+                // A response can carry no voice name when no candidate path could be built. Retail always left the
+                // last tried name there, so this read saw a string; guard the missing case instead of copying null.
+                if (!pResponse->GetVoice().m_data)
+                    wavFileName[0] = 0;
+                else
+                    BSstrcpy(wavFileName, pResponse->GetVoice().m_data);
+#else
                 BSstrcpy(wavFileName, pResponse->GetVoice().m_data);
+#endif
                 TESGameSoundHandle* sound;
                 if (abPlayerhead)
                     sound = pAudioManager->GetSoundHandle(wavFileName, 0x105, 0, 0.0f);

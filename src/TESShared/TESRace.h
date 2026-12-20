@@ -177,6 +177,11 @@ public:
     virtual void Copy(TESForm* apCopy);
     virtual bool Compare(TESForm* form);
     virtual bool Load(TESFile* apFile);
+#ifdef VIBLIVION
+    // The editor ID ("HighElf") names the voice folder of the shipped archives even when FULL is localized.
+    virtual const char* GetFormEditorID();
+    virtual bool SetFormEditorID(const char* apEditorID);
+#endif
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     bool GetPlayable() const { return (Data.iFlags & 1) ? true : false; }
@@ -274,6 +279,10 @@ public:
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     RACE_DATA* GetData() { return &Data; }
+#ifdef VIBLIVION
+private:
+    BSStringT<char> cFormEditorID;
+#endif
 };
 
 // Name src: OR PDB.

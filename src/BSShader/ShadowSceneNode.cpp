@@ -742,7 +742,11 @@ void ShadowSceneNode::DisableAllShadowLights()
 }
 
 // GLOBAL PC1.2.1 0x00B43384 XB1.2.1 ? PC1.2 0x00B9EF04 PC1.1 0x00B69280 PC1.0 0x00B4F600 XB1.0 ?. Name src: OR PDB
+#ifdef VIBLIVION  // keep SSNCrit enabled during save loads and exterior light streaming as well as interior loads
+bool ShadowSceneNode::bEnableSSNCrit = true;
+#else
 bool ShadowSceneNode::bEnableSSNCrit;
+#endif
 
 // Name src: OR PDB. Args src: FNV PDB.
 // FUNCTION PC1.2.1 0x007C5D00 XB1.2.1 0x826D9920 PC1.2 0x007D4750 PC1.1 0x00864900 PC1.0 0x00864650 XB1.0 ?.

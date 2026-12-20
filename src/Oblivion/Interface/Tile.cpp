@@ -1,6 +1,7 @@
 // File src: OR PDB (W:/Altar/Oblivion/Sources/Oblivion/Interface/Tile.cpp).
 #include "BSShared/BSAssert.h"
 #ifdef VIBLIVION
+#include "Port/PortLog.h"
 #include "RenderThread.h"
 #endif
 #include "BSHavok/bhkBlendController.h"
@@ -457,10 +458,30 @@ XMLStorage* Tile::AddIncludeDirectives(XMLStorage* apdata, bool abdelete)
                     break;
             }
             i++;
+#ifdef VIBLIVION
+            // A prefab that is not there returns no storage from GetXML, which retail then dereferences. Splicing
+            // in no bytes leaves out the include tag, so the rest of the menu still parses. snprintf, not sprintf:
+            // the name fills fname, and the prefab folder in front of it does not fit into path.
+            XMLStorage* pxmlstorage2 = 0;
+            SInt32 iLen = snprintf(path, sizeof(path), XENON_DATA_ROOT "Data\\Menus\\Prefabs\\%s", fname);
+            bool bFits = iLen >= 0 && iLen < (SInt32)sizeof(path);
+            if (bFits)
+                pxmlstorage2 = Menu::GetXML(path, false);
+            bool bSkipped = false;
+            if (!pxmlstorage2)
+            {
+                bSkipped = true;
+                PortLog("menu: skipping the include of \"%s\": %s\n", fname,
+                        bFits ? "the prefab was not found" : "the path does not fit the buffer");
+            }
+            char* data2 = pxmlstorage2 ? pxmlstorage2->pXMLData : 0;
+            UInt32 data2len = pxmlstorage2 ? pxmlstorage2->iFileSize : 0;
+#else
             sprintf(path, XENON_DATA_ROOT "Data\\Menus\\Prefabs\\%s", fname);
             XMLStorage* pxmlstorage2 = Menu::GetXML(path, false);
             char* data2 = pxmlstorage2->pXMLData;
             UInt32 data2len = pxmlstorage2->iFileSize;
+#endif
             char* tempbuffer = (char*)FormHeap_Allocate(data2len + datalen + 1);
             SInt32 k = 0;
             for (; k < iStart; k++)
@@ -482,6 +503,13 @@ XMLStorage* Tile::AddIncludeDirectives(XMLStorage* apdata, bool abdelete)
 #endif
             if (abdelete)
                 delete pxmlstorage2;
+#ifdef VIBLIVION
+            // The scan goes on at the index the tag ended at, which is how retail looks for includes inside the
+            // bytes it just spliced in. Nothing was spliced in when the prefab was skipped, so that index lies in
+            // the text behind the tag: return to the splice point, or the start of that text is lost from the menu.
+            if (bSkipped)
+                i = iStart - 1;
+#endif
         }
     }
     if (!bfoundOne)
@@ -2513,16 +2541,20 @@ Tile::BuildStorage* Tile::ParseFile(const char* apName, char* apData, UInt32 apS
     {
         pxmlstorage = Menu::GetXML(apName, false);
 #ifdef VIBLIVION
-        // GetXML returns nothing for a file it cannot open, which retail then dereferences. That
-        // happens whenever no game data is reachable: name the cause instead of faulting.
+        // GetXML returns nothing for a file it cannot open, which retail then dereferences. Name the file and
+        // likely causes (missing Data/mod asset, wrong working dir) instead of claiming Data is always missing.
         if (!pxmlstorage)
         {
-            gb_Parse_Error = true;
             char acBuffer[0x400];
-            _snprintf(acBuffer, sizeof(acBuffer), "Failed to read the menu file:\n%s\n\n"
-                "The game data could not be found. Is there a Data folder next to the executable?", apName);
+            // snprintf, not _snprintf: the latter leaves the buffer unterminated when the text is truncated.
+            snprintf(acBuffer, sizeof(acBuffer),
+                     "Failed to read menu file:\n%s\n\n"
+                     "The file is missing or unreadable. Check that Data/ (and any mod) contains this menu file "
+                     "and that the game is running from the correct folder.",
+                     apName ? apName : "<unknown>");
+            // A fatal startup failure has to report failure; exit code 0 reads as a clean shutdown.
             MessageBoxA(0, acBuffer, "Oblivion", MB_OK | MB_ICONERROR);
-            ExitProcess(0);
+            ExitProcess(1);
         }
 #endif
         data = pxmlstorage->pXMLData;

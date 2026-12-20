@@ -404,6 +404,11 @@ bool LipSynchAnim::ApplyToNode(BSFaceGenAnimationData* apData, float afEmptyAtEn
 bool LipSynchAnim::ChangeFilenameToLipSynch(BSStringT<char>& aFilename)
 {
     char pnewname[0x104];
+#ifdef VIBLIVION
+    // A silent line can reach here with no voice name, and without a name there is no lip file to name either.
+    if (!aFilename.m_data)
+        return false;
+#endif
     strcpy(pnewname, aFilename.m_data);
     char* pext = strrchr(pnewname, '.');
     if (!pext)
