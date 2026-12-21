@@ -90,6 +90,24 @@ Most settings change in-game, in the Video and Controls menus. Oblivion.ini keys
 - [Display] bFSR=0: Switch only (on in the Switch preset, toggled in the Video menu): upscale a scaled scene with AMD FSR 1 instead of bilinear filtering
 - [Display] fFSRSharpness=0.2: Switch only: FSR sharpening in stops, 0 the sharpest
 - [Controls] fJoystickLookSensitivity=0.002: stick look sensitivity, apart from the mouse's
+- [Controls] bSwapJoystickLookAxes=0: swap horizontal and vertical look on a 4-axis legacy joystick
+  that reports the two axes the other way round; the Controls menu's "Swap Look Axes" option writes it
+- Controls menu: every row shows Keyboard & Mouse, Game Controller and Joystick columns; a raw joystick
+  binds to its own column and saves as the leading byte (offset by one) of the same [Controls] INI value,
+  and a raw pad alone takes over the controller row's binds from files written before the split. The columns never cross: a Game Controller
+  drives only the controller row, a raw pad only the joystick row. A fresh raw pad starts with the Xbox
+  layout in generic DirectInput button order (A, B, X, Y, LB, RB, LT, RT, Back, Start, L3, R3, with the
+  hat on the quick keys; Start stays unbound). Movement rows cannot be rebound - the engine reads the
+  stick axes hardwired there; the trade and drop shortcuts do bind raw buttons too. In menus the raw
+  column's bindings act like the console's (Menu Mode closes the menus again); the menu's 2D cursor
+  follows the stick (a controller's right one, a raw pad's X/Y pair) and the raw pad's Button 1
+  presses the left mouse button
+- The Controls menu's port-only texts (controller type row, "Controller Type", "Controller Sensitivity",
+  "Swap Look Axes", column headers and hints) take language-pack overrides from Data\Menus\strings.xml
+  keys (_nocontroller, _gamecontroller, _joystickcontroller, _controllertype, _padsensitivity,
+  _swaplookaxes, _padheader, _joystickheader, _clearcolumn, _deletehint, _padcancelhint, _keyscancelhint,
+  _paddevicename, _joydevicename, _joycancelhint, _dropaction, _rightdropaction, _dropverb, _confirmverb,
+  _shiftdrophint, _holdclickhint), keeping the built-in English until a pack defines them
 - [Controls] bAnalogMovement=1: move at the stick's angle, 0 for the original 8 directions
 - [Controls] fJoystickLookAccelStart=0.5, fJoystickLookAccelTime=0.4: stick look starts at half speed and reaches
   full speed after 0.4 seconds; a time of 0 turns it off

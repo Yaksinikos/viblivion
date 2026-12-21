@@ -253,6 +253,12 @@ public:
     SInt32 CheckMenuButton(Interface::enumGamepadButtons aeButton);
     SInt32 GetButtonCount(SInt32 joystickNumber);
     SInt32 GetHatCount(SInt32 joystickNumber);
+#ifdef VIBLIVION_SDL
+    // The first pad SDL reports as a plain joystick (the raw column binds it); -1 when there is none.
+    SInt32 GetRawPadIndex();
+    // The first pad SDL reports as a recognized controller (the controller column binds it); -1 when none.
+    SInt32 GetControllerPadIndex();
+#endif
     // Joystick button state.
     SInt32 GetJoystickButton(SInt32 joystickNumber, SInt32 buttonNumber, SInt32 toggleFlags);
     // Joystick hat direction, or -1.
@@ -432,7 +438,11 @@ private:
     bool settingAControl;                   // 1B7C. Name src: OR PDB
 #endif
     bool updated;                           // 1B7D. Name src: OR PDB
+#ifdef VIBLIVION_SDL
+    UInt8 cControlMap[DEVICE_JOYRAW + 1][0x1D];   // 1B7E bindings: keyboard, mouse, controller, raw joystick
+#else
     UInt8 cControlMap[3][0x1D];             // 1B7E control bindings: keyboard, mouse, joystick. Name src: OR PDB
+#endif
 public:
     // Name src: OR PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
@@ -444,6 +454,8 @@ public:
     void SetXboxJoystickDefaults();
     // Applies it when an Xbox-layout pad is in and no joystick binding is set.
     void BindUnboundXboxJoystick();
+    // The same layout, by Xbox button order, on an unbound raw joystick; skips buttons the pad lacks.
+    void SetRawJoystickDefaults();
     // The XGamePad button an action's joystick binding presses (cPadControlMap's numbering), A when unbound.
     SInt32 GetActionPadButton(USERACTIONS aeAction);
 #endif

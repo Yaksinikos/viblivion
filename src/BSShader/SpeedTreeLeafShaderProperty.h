@@ -18,6 +18,10 @@ public:
     // Name src: OR PDB. Args src: FNV PDB.
     // FUNCTION PC1.2.1 0x007F18A0 XB1.2.1 0x8270C700 PC1.2 0x00800B00 PC1.1 0x00895C50 PC1.0 0x008959B0 XB1.0 ?.
     void SetLeafMaps(const float* apSource, UInt32 uiCount);
+#ifdef VIBLIVION
+    // Copies staged leaf billboard maps into pLeafMaps while no frame is being drawn.
+    static void PublishAllLeafMaps();
+#endif
 
     void* pLeafMaps;                            // 08. Name src: FNV PDB
     float fCurveScalar;                            // 0C. Name src: FNV PDB
@@ -25,6 +29,12 @@ public:
     float fRustle;                            // 14. Name src: FNV PDB
     float fRockSpeed;                          // 18 tree rock speed (TESObjectTREE::GetRockSpeed); not set by the ctor. Name src: inferred
     float fRustleSpeed;                        // 1C tree rustle speed (TESObjectTREE::GetRustleSpeed); not set by the ctor. Name src: inferred
+#ifdef VIBLIVION
+    void* pLeafMapsPending;                    // staged leaf maps written by main/loader while the render thread draws
+    STLSPData* pPrevPending;
+    STLSPData* pNextPending;
+    bool bLeafMapsPending;
+#endif
     // Name src: FNV PDB.
     // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
     void SetCurveScalar(float afValue) { fCurveScalar = afValue; }

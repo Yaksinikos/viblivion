@@ -8,6 +8,18 @@
 #include "SDK/BSMemory/MemoryHeap.h"
 #include "BSShader/ShadowSceneNode.h"
 #include <string.h>
+#ifdef VIBLIVION
+#include <mutex>
+// No-destroy wrapper: ~STLSPData may run during late exit after BSShader statics unwind.
+union PendingLeafMapsMutex
+{
+    std::mutex kMutex;
+    PendingLeafMapsMutex() : kMutex() {}
+    ~PendingLeafMapsMutex() {}
+};
+static PendingLeafMapsMutex s_kPendingLeafMapsMutex;
+static STLSPData* s_pPendingLeafMapsHead = 0;
+#endif
 
 // INIT PC1.2.1 0x00A11AE0 XB1.2.1 ? PC1.2 0x00A050B0 PC1.1 0x009EE6E0 PC1.0 0x009DD090 XB1.0 ?.
 // GLOBAL PC1.2.1 0x00B468BC XB1.2.1 0x82A8B058 PC1.2 0x00BA243C PC1.1 0x00B6C880 PC1.0 0x00B52BF8 XB1.0 ?. Name src: Gamebryo 1.2.2.6
@@ -129,6 +141,29 @@ SpeedTreeLeafShaderProperty::~SpeedTreeLeafShaderProperty()
 // FUNCTION PC1.2.1 0x007F18A0 XB1.2.1 0x8270C700 PC1.2 0x00800B00 PC1.1 0x00895C50 PC1.0 0x008959B0 XB1.0 ?.
 void STLSPData::SetLeafMaps(const float* apLeafMaps, UInt32 aiCount)
 {
+#ifdef VIBLIVION
+    if (apLeafMaps && aiCount)
+    {
+        if (aiCount >= 0xC0)
+            aiCount = 0xC0;
+        std::lock_guard<std::mutex> kLock(s_kPendingLeafMapsMutex.kMutex);
+        if (pLeafMapsPending)
+        {
+            memcpy(pLeafMapsPending, apLeafMaps, aiCount * 4);
+            if (aiCount < 0xC0)
+                memset((char*)pLeafMapsPending + aiCount * 4, 0, (0xC0 - aiCount) * 4);
+            if (!bLeafMapsPending)
+            {
+                bLeafMapsPending = true;
+                pPrevPending = 0;
+                pNextPending = s_pPendingLeafMapsHead;
+                if (s_pPendingLeafMapsHead)
+                    s_pPendingLeafMapsHead->pPrevPending = this;
+                s_pPendingLeafMapsHead = this;
+            }
+        }
+    }
+#else
     if (apLeafMaps && pLeafMaps)
     {
         if (aiCount)
@@ -140,13 +175,40 @@ void STLSPData::SetLeafMaps(const float* apLeafMaps, UInt32 aiCount)
                 memset((char*)pLeafMaps + aiCount * 4, 0, (0xC0 - aiCount) * 4);
         }
     }
+#endif
 }
+
+#ifdef VIBLIVION
+void STLSPData::PublishAllLeafMaps()
+{
+    std::lock_guard<std::mutex> kLock(s_kPendingLeafMapsMutex.kMutex);
+    STLSPData* pData = s_pPendingLeafMapsHead;
+    s_pPendingLeafMapsHead = 0;
+    while (pData)
+    {
+        STLSPData* pNext = pData->pNextPending;
+        if (pData->pLeafMaps && pData->pLeafMapsPending)
+            memcpy(pData->pLeafMaps, pData->pLeafMapsPending, 192 * sizeof(float));
+        pData->pPrevPending = 0;
+        pData->pNextPending = 0;
+        pData->bLeafMapsPending = false;
+        pData = pNext;
+    }
+}
+#endif
 
 // FUNCTION PC1.2.1 0x007F1810 XB1.2.1 0x8270C778 PC1.2 0x00800A70 PC1.1 0x00895BA0 PC1.0 0x00895900 XB1.0 ?.
 STLSPData::STLSPData()
 {
     pLeafMaps = operator new(192 * sizeof(float));
     memset(pLeafMaps, 0, 192 * sizeof(float));
+#ifdef VIBLIVION
+    pLeafMapsPending = operator new(192 * sizeof(float));
+    memset(pLeafMapsPending, 0, 192 * sizeof(float));
+    pPrevPending = 0;
+    pNextPending = 0;
+    bLeafMapsPending = false;
+#endif
     fCurveScalar = 0.0f;
     fRock = 0.0f;
     fRustle = 0.0f;
@@ -199,6 +261,25 @@ void SpeedTreeLeafShaderProperty::GetViewerStrings(NiViewerStringsArray* apStrin
 // FUNCTION PC1.2.1 0x007F1920 XB1.2.1 ? PC1.2 0x00800B80 PC1.1 0x00895CD0 PC1.0 0x00895A30 XB1.0 ?.
 STLSPData::~STLSPData()
 {
+#ifdef VIBLIVION
+    {
+        std::lock_guard<std::mutex> kLock(s_kPendingLeafMapsMutex.kMutex);
+        if (bLeafMapsPending)
+        {
+            if (pPrevPending)
+                pPrevPending->pNextPending = pNextPending;
+            else
+                s_pPendingLeafMapsHead = pNextPending;
+            if (pNextPending)
+                pNextPending->pPrevPending = pPrevPending;
+            pPrevPending = 0;
+            pNextPending = 0;
+            bLeafMapsPending = false;
+        }
+    }
+    if (pLeafMapsPending)
+        operator delete(pLeafMapsPending);
+#endif
     if (pLeafMaps)
         delete pLeafMaps;
 }

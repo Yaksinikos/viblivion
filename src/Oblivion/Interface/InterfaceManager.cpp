@@ -3703,6 +3703,8 @@ void InterfaceManager::Idle()
                 && pcontrols->GetMappedActionPerformed(DEVICE_MOUSE, pcontrols->cControlMap[1][UACTN_MENUMODE], TF_PRESSED))
             || (!Interface::IsConsoleVisible() && !GamepadUI::KeyboardOpen() && pcontrols->IsPadInUse()
                 && (pcontrols->GetPadButtonState(11) & 0x18) == 0x18)
+            || (pcontrols->cControlMap[DEVICE_JOYRAW][UACTN_MENUMODE] != 0xFF
+                && pcontrols->GetMappedActionPerformed(DEVICE_JOYRAW, pcontrols->cControlMap[DEVICE_JOYRAW][UACTN_MENUMODE], TF_PRESSED))
 #else
             pcontrols->GetUserAction(UACTN_MENUMODE, TF_PRESSED)
 #endif

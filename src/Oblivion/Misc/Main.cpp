@@ -33,6 +33,10 @@
 #include "BSShader/ShadowSceneNode.h"
 #include "BSShader/SkyShaderProperty.h"
 #include "BSShader/SpeedTreeBranchShader.h"
+#ifdef VIBLIVION
+#include "BSShader/SpeedTreeLeafShader.h"
+#include "BSShader/SpeedTreeLeafShaderProperty.h"
+#endif
 #include "BSShader/TallGrassTriShape.h"
 #include "BSShader/TallGrassTriStrips.h"
 #include "BSShared/BSArchive.h"
@@ -3454,6 +3458,8 @@ void Main::DrawWorld(BSRenderedTexture* apDestination)
     {
         WorldSnap::Clear();  // else this draw reuses the render thread's frozen snapshot of last frame's transforms
         SpeedTreeShader::PublishWindMatrices();
+        SpeedTreeLeafShader::PublishWindTimers();
+        STLSPData::PublishAllLeafMaps();
     }
 #endif
     // Refraction and reflection of the water the camera sees.
@@ -3820,6 +3826,8 @@ void Main::Swap()
     WorldSnap::bOn = FpsUnlock::bOptRenderThread;
     WorldSnap::Clear();
     SpeedTreeShader::PublishWindMatrices();  // main waits or is drawing: the frame's trees get one wind
+    SpeedTreeLeafShader::PublishWindTimers();
+    STLSPData::PublishAllLeafMaps();
 #endif
     SetDeviceThreadMode(3);
     ResetAccumulatorStats();
@@ -7040,6 +7048,11 @@ bool Main::LoadPluginsFromFile(const char* pPath, const char* pFilename)
             {
                 if (acLine[uiLen - 1] == '\n')
                     acLine[uiLen - 1] = 0;
+#ifdef VIBLIVION
+                // Windows' text mode drops the CR of a CRLF file; other platforms keep it.
+                if (uiLen > 1 && acLine[uiLen - 2] == '\r')
+                    acLine[uiLen - 2] = 0;
+#endif
                 if (TESFile* pPlugin = pDataHandler->GetListFile(acLine))
                 {
                     pPlugin->SetChecked(true);
