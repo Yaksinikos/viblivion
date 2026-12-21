@@ -639,8 +639,9 @@ bool TryGetReference(TESObjectREFR* refr)
 	__try
 #endif
 	{
-		// GameEvent derives the ref from an extra list, which may not belong to a ref at all
-		bIsRefr = refr && dynamic_cast<TESObjectREFR*>((TESForm*)refr) != NULL && LookupFormByID(refr->GetFormID()) == refr;
+		// GameEvent derives the ref from an extra list, which may not belong to a ref at all.
+		// The form map vouches for the pointer before RTTI reads its vtable: only Windows catches the fault.
+		bIsRefr = refr && LookupFormByID(refr->GetFormID()) == refr && dynamic_cast<TESObjectREFR*>((TESForm*)refr) != NULL;
 	}
 #ifdef _WIN32
 	__except(EXCEPTION_EXECUTE_HANDLER)
