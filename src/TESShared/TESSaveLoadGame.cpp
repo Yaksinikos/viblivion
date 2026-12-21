@@ -4854,6 +4854,14 @@ void TESSaveLoadGame::GenerateSaveGameFileName(char* apFileName)
             *pBad = (*pBad == '"' ? 0x27 : 0x20);
             pBad++;
         }
+#if defined(VIBLIVION) && (defined(__SWITCH__) || defined(__APPLE__))
+        // Player and cell names are in the game's code page; these file systems take only UTF-8 names.
+        for (char* p = acName; *p; p++)
+        {
+            if ((UInt8)*p >= 0x80)
+                *p = '_';
+        }
+#endif
         sprintf(acPath, "%s%s%s.ess", BSUtilities::pPersonalPath, sLocalSavePath.uValue.str, acName);
         bFree = (FileFinder::pFinder ? FileFinder::pFinder->Exist(acPath, 0, 0, 0xFFFFFFFF) : FileFinder::NOTFOUND) == FileFinder::NOTFOUND;
         iTry++;

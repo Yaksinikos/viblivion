@@ -2445,8 +2445,13 @@ void BSBatchRenderer::RenderDistantLODPassList(BSTPersistentList<NiTPointerAlloc
         pShader = (NiD3DShader*)pGeom->GetShader();
         pGroup = ((DistantLODShaderProperty*)pProp)->pGroup;
     }
+#ifdef VIBLIVION
+    NiTransform kWorld = SnapWorld(pGeom);
+    NiBound kBound = SnapWorldBound(pGeom);
+#else
     NiTransform kWorld = pGeom->GetWorldTransform();
     NiBound kBound = pGeom->GetWorldBound();
+#endif
     g_iShaderMode = ausPass;
     BSShaderManager::pCurrentRenderPass = pItem;
     ResetLightSlots();
@@ -2480,8 +2485,13 @@ void BSBatchRenderer::RenderDistantLODPassList(BSTPersistentList<NiTPointerAlloc
         {
             PrepareGeometry(pGeom);
             pRendererData = pData->GetRendererData();
+#ifdef VIBLIVION
+            kWorld = SnapWorld(pGeom);
+            kBound = SnapWorldBound(pGeom);
+#else
             kWorld = pGeom->GetWorldTransform();
             kBound = pGeom->GetWorldBound();
+#endif
             pShader->UpdatePipeline(pGeom, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
             pShader->FirstPass();
             pPass = pShader->m_spCurrentPass;
@@ -2594,8 +2604,13 @@ void BSBatchRenderer::RenderShadowLightPassList(BSTPersistentList<NiTPointerAllo
     BSShaderProperty::RenderPass* pItem = apQueue->GetNext(pPos);
     NiGeometry* pGeom = pItem->pGeometry;
     NiGeometryData* pData = pGeom->GetModelData();
+#ifdef VIBLIVION
+    NiTransform kWorld = SnapWorld(pGeom);
+    NiBound kBound = SnapWorldBound(pGeom);
+#else
     NiTransform kWorld = pGeom->GetWorldTransform();
     NiBound kBound = pGeom->GetWorldBound();
+#endif
     NiPropertyState* pState = ((NiGeometry*)pGeom)->GetPropertyState();
     NiD3DShader* pShader = (NiD3DShader*)pGeom->GetShader();
     BSShaderProperty* pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
@@ -2650,8 +2665,13 @@ void BSBatchRenderer::RenderShadowLightPassList(BSTPersistentList<NiTPointerAllo
             }
             PrepareGeometry(pGeom);
             pRendererData = pData->GetRendererData();
+#ifdef VIBLIVION
+            kWorld = SnapWorld(pGeom);
+            kBound = SnapWorldBound(pGeom);
+#else
             kWorld = pGeom->GetWorldTransform();
             kBound = pGeom->GetWorldBound();
+#endif
             UpdatePassLights(ausPass, pItem, (BSShaderLightingProperty*)pProp, pPrevItem);
             UpdateLandPipeline(pGeom, ausPass, pState, pProp, (ShadowLightShader*)pShader);
             pShader->SetupTransformations(pGeom, 0, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
@@ -2886,8 +2906,8 @@ void BSBatchRenderer::RenderLandLayerListFused(BSTPersistentList<NiTPointerAlloc
     BSShaderProperty::RenderPass* pItem = apQueue->GetNext(pPos);
     NiGeometry* pGeom = pItem->pGeometry;
     NiGeometryData* pData = pGeom->GetModelData();
-    NiTransform kWorld = pGeom->GetWorldTransform();
-    NiBound kBound = pGeom->GetWorldBound();
+    NiTransform kWorld = SnapWorld(pGeom);
+    NiBound kBound = SnapWorldBound(pGeom);
     NiPropertyState* pState = ((NiGeometry*)pGeom)->GetPropertyState();
     NiD3DShader* pShader = (NiD3DShader*)pGeom->GetShader();
     BSShaderProperty* pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
@@ -3051,8 +3071,8 @@ void BSBatchRenderer::RenderLandLayerListFused(BSTPersistentList<NiTPointerAlloc
             }
             PrepareGeometry(pGeom);
             pRendererData = pData->GetRendererData();
-            kWorld = pGeom->GetWorldTransform();
-            kBound = pGeom->GetWorldBound();
+            kWorld = SnapWorld(pGeom);
+            kBound = SnapWorldBound(pGeom);
             UpdatePassLights(ausPass, pItem, (BSShaderLightingProperty*)pProp, pPrevItem);
             UpdateLandPipeline(pGeom, ausPass, pState, pProp, (ShadowLightShader*)pShader);
             pShader->SetupTransformations(pGeom, 0, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
@@ -3119,8 +3139,13 @@ void BSBatchRenderer::RenderAlphaTestPassList(BSTPersistentList<NiTPointerAlloca
     BSShaderProperty::RenderPass* pItem = apQueue->GetNext(pPos);
     NiGeometry* pGeom = pItem->pGeometry;
     NiGeometryData* pData = pGeom->GetModelData();
+#ifdef VIBLIVION
+    NiTransform kWorld = SnapWorld(pGeom);
+    NiBound kBound = SnapWorldBound(pGeom);
+#else
     NiTransform kWorld = pGeom->GetWorldTransform();
     NiBound kBound = pGeom->GetWorldBound();
+#endif
     NiPropertyState* pState = ((NiGeometry*)pGeom)->GetPropertyState();
     NiD3DShader* pShader = (NiD3DShader*)pGeom->GetShader();
     BSShaderProperty* pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
@@ -3153,8 +3178,13 @@ void BSBatchRenderer::RenderAlphaTestPassList(BSTPersistentList<NiTPointerAlloca
         pData = pGeom->GetModelData();
         pState = ((NiGeometry*)pGeom)->GetPropertyState();
         pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
+#ifdef VIBLIVION
+        kWorld = SnapWorld(pGeom);
+        kBound = SnapWorldBound(pGeom);
+#else
         kWorld = pGeom->GetWorldTransform();
         kBound = pGeom->GetWorldBound();
+#endif
         if (pPrevData != pData)
         {
             if (bLit)
@@ -3202,8 +3232,13 @@ void BSBatchRenderer::RenderTransformPassList(BSTPersistentList<NiTPointerAlloca
     BSShaderProperty::RenderPass* pItem = apQueue->GetNext(pPos);
     NiGeometry* pGeom = pItem->pGeometry;
     NiGeometryData* pData = pGeom->GetModelData();
+#ifdef VIBLIVION
+    NiTransform kWorld = SnapWorld(pGeom);
+    NiBound kBound = SnapWorldBound(pGeom);
+#else
     NiTransform kWorld = pGeom->GetWorldTransform();
     NiBound kBound = pGeom->GetWorldBound();
+#endif
     NiPropertyState* pState = ((NiGeometry*)pGeom)->GetPropertyState();
     NiD3DShader* pShader = (NiD3DShader*)pGeom->GetShader();
     BSShaderProperty* pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
@@ -3234,8 +3269,13 @@ void BSBatchRenderer::RenderTransformPassList(BSTPersistentList<NiTPointerAlloca
         pData = pGeom->GetModelData();
         pState = ((NiGeometry*)pGeom)->GetPropertyState();
         pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
+#ifdef VIBLIVION
+        kWorld = SnapWorld(pGeom);
+        kBound = SnapWorldBound(pGeom);
+#else
         kWorld = pGeom->GetWorldTransform();
         kBound = pGeom->GetWorldBound();
+#endif
         D3DXMATRIX kMatrix;
         if (pPrevData != pData)
         {
@@ -3287,8 +3327,13 @@ void BSBatchRenderer::RenderSpeedTreeBranchPassList(BSTPersistentList<NiTPointer
     BSShaderProperty::RenderPass* pItem = apQueue->GetNext(pPos);
     NiGeometry* pGeom = pItem->pGeometry;
     NiGeometryData* pData = pGeom->GetModelData();
+#ifdef VIBLIVION
+    NiTransform kWorld = SnapWorld(pGeom);
+    NiBound kBound = SnapWorldBound(pGeom);
+#else
     NiTransform kWorld = pGeom->GetWorldTransform();
     NiBound kBound = pGeom->GetWorldBound();
+#endif
     NiPropertyState* pState = ((NiGeometry*)pGeom)->GetPropertyState();
     NiD3DShader* pShader = (NiD3DShader*)pGeom->GetShader();
     BSShaderProperty* pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
@@ -3321,8 +3366,13 @@ void BSBatchRenderer::RenderSpeedTreeBranchPassList(BSTPersistentList<NiTPointer
         pData = pGeom->GetModelData();
         pState = ((NiGeometry*)pGeom)->GetPropertyState();
         pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
+#ifdef VIBLIVION
+        kWorld = SnapWorld(pGeom);
+        kBound = SnapWorldBound(pGeom);
+#else
         kWorld = pGeom->GetWorldTransform();
         kBound = pGeom->GetWorldBound();
+#endif
         if (pPrevData != pData)
         {
             if (bLit)
@@ -3396,8 +3446,13 @@ void BSBatchRenderer::RenderTallGrassPassList(BSTPersistentList<NiTPointerAlloca
         pProp = (BSShaderProperty*)pState->GetAt(NiPropertyState::SHADE);
         pGroup = ((TallGrassShaderProperty*)pProp)->pGroup;
     }
+#ifdef VIBLIVION
+    NiTransform kWorld = SnapWorld(pGeom);
+    NiBound kBound = SnapWorldBound(pGeom);
+#else
     NiTransform kWorld = pGeom->GetWorldTransform();
     NiBound kBound = pGeom->GetWorldBound();
+#endif
     g_iShaderMode = ausPass;
     BSShaderManager::pCurrentRenderPass = pItem;
     ResetLightSlots();
@@ -3431,8 +3486,13 @@ void BSBatchRenderer::RenderTallGrassPassList(BSTPersistentList<NiTPointerAlloca
         {
             PrepareGeometry(pGeom);
             pRendererData = pData->GetRendererData();
+#ifdef VIBLIVION
+            kWorld = SnapWorld(pGeom);
+            kBound = SnapWorldBound(pGeom);
+#else
             kWorld = pGeom->GetWorldTransform();
             kBound = pGeom->GetWorldBound();
+#endif
             UpdatePassLights(ausPass, pItem, (BSShaderLightingProperty*)pProp, 0);
             pShader->UpdatePipeline(pGeom, 0, pRendererData, pState, pGeom->GetEffectState(), kWorld, kBound);
             pShader->FirstPass();

@@ -93,8 +93,13 @@
 #include <float.h>
 static double s_dRockTime = 0.0;
 static double s_dRustleTime = 0.0;
+static double s_dRockTimeDraw = 0.0;
+static double s_dRustleTimeDraw = 0.0;
 static float s_fPrevRockTime = 0.0f;
 static float s_fPrevRustleTime = 0.0f;
+static float s_fRockWindPowerNext = 0.0f;
+static float s_fRustleWindPowerNext = 0.0f;
+static bool s_bLeafWindPending = false;
 // Exact hardware period of STLEAF000/001.vso (`mad r2.w, r1.w, 0.499999553f, 0.25f; expp r6.y, r2.w`).
 static const double kLeafShaderExppPeriod = 1.0 / (double)0.499999553f;
 #endif
@@ -414,12 +419,12 @@ void SpeedTreeLeafShader::UpdatePipelineForInstance(NiGeometry* apGeometry, cons
     memcpy(pLeafMaps, pstlsprop->GetLeafMaps(), sizeof(pLeafMaps));
     float fLeaf18 = pstlsprop->GetLeafData()->fRockSpeed;
 #ifdef VIBLIVION
-    double dRock = _finite(fLeaf18) ? fmod((double)fLeaf18 * s_dRockTime, kLeafShaderExppPeriod) : 0.0;
+    double dRock = _finite(fLeaf18) ? fmod((double)fLeaf18 * s_dRockTimeDraw, kLeafShaderExppPeriod) : 0.0;
     if (dRock < 0.0)
         dRock += kLeafShaderExppPeriod;
     pGroupedVertexConstants[4].g = (float)dRock;
     float fLeaf1C = pstlsprop->GetLeafData()->fRustleSpeed;
-    double dRustle = _finite(fLeaf1C) ? fmod((double)fLeaf1C * s_dRustleTime, kLeafShaderExppPeriod) : 0.0;
+    double dRustle = _finite(fLeaf1C) ? fmod((double)fLeaf1C * s_dRustleTimeDraw, kLeafShaderExppPeriod) : 0.0;
     if (dRustle < 0.0)
         dRustle += kLeafShaderExppPeriod;
     pGroupedVertexConstants[5].g = (float)dRustle;
@@ -558,9 +563,9 @@ void SpeedTreeLeafShader::UpdatePointLights(BSShaderLightingProperty* apSTLSProp
 // FUNCTION PC1.2.1 0x007F0210 XB1.2.1 0x8270A810 PC1.2 0x007FF470 PC1.1 0x00894500 PC1.0 0x00894260 XB1.0 ?.
 void SpeedTreeLeafShader::UpdateWindTimers(float afRockWindPower, float afRustleWindPower, float afScaledRockTimeDelta, float afScaledRustleTimeDelta)
 {
-    pGroupedVertexConstants[4].r = afRockWindPower;
-    pGroupedVertexConstants[5].r = afRustleWindPower;
 #ifdef VIBLIVION
+    s_fRockWindPowerNext = afRockWindPower;
+    s_fRustleWindPowerNext = afRustleWindPower;
     if (fRockTime != s_fPrevRockTime)
         s_dRockTime = _finite(fRockTime) ? (double)fRockTime : 0.0;
     if (fRustleTime != s_fPrevRustleTime)
@@ -573,8 +578,24 @@ void SpeedTreeLeafShader::UpdateWindTimers(float afRockWindPower, float afRustle
     fRustleTime = (float)s_dRustleTime;
     s_fPrevRockTime = fRockTime;
     s_fPrevRustleTime = fRustleTime;
+    s_bLeafWindPending = true;
 #else
+    pGroupedVertexConstants[4].r = afRockWindPower;
+    pGroupedVertexConstants[5].r = afRustleWindPower;
     fRockTime += afScaledRockTimeDelta;
     fRustleTime += afScaledRustleTimeDelta;
 #endif
 }
+
+#ifdef VIBLIVION
+void SpeedTreeLeafShader::PublishWindTimers()
+{
+    if (!s_bLeafWindPending)
+        return;
+    s_bLeafWindPending = false;
+    pGroupedVertexConstants[4].r = s_fRockWindPowerNext;
+    pGroupedVertexConstants[5].r = s_fRustleWindPowerNext;
+    s_dRockTimeDraw = s_dRockTime;
+    s_dRustleTimeDraw = s_dRustleTime;
+}
+#endif

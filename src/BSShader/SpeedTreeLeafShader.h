@@ -24,6 +24,10 @@ public:
     // Name src: OR PDB. Args src: FNV PDB.
     // FUNCTION PC1.2.1 0x007F0210 XB1.2.1 0x8270A810 PC1.2 0x007FF470 PC1.1 0x00894500 PC1.0 0x00894260 XB1.0 ?.
     static void UpdateWindTimers(float fA, float fB, float fC, float fD);
+#ifdef VIBLIVION
+    // Copies the leaf wind timers/powers main set into the draw-side state while no frame is being drawn.
+    static void PublishWindTimers();
+#endif
     // Name src: FNV PDB.
     // FUNCTION PC1.2.1 0x007F1410 XB1.2.1 0x8270BAF0 PC1.2 0x00800670 PC1.1 0x008957B0 PC1.0 0x00895510 XB1.0 ?.
     static BSShaderManager::SDInfo* CreateShader();

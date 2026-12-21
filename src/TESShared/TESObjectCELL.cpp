@@ -29,6 +29,12 @@
 #include "BSShader/ShadowSceneLight.h"
 #include "BSShader/ShadowSceneNode.h"
 #include "BSShader/SpeedTreeBranchShader.h"
+#ifdef VIBLIVION
+#include "BSShader/SpeedTreeLeafShader.h"
+#include "BSShader/SpeedTreeLeafShaderProperty.h"
+#include "Gamebryo2.0/CORELIBS/NiMain/WorldSnap.h"
+#include "RenderThread.h"
+#endif
 #include "BSShader/TallGrassTriShape.h"
 #include "BSShader/TallGrassTriStrips.h"
 #include "BSShared/BSArchive.h"
@@ -5781,6 +5787,13 @@ class ShadowSceneNode;
 // FUNCTION PC1.2.1 0x004D0190 XB1.2.1 0x822091A0 PC1.2 0x004D01E0 PC1.1 0x004C4540 PC1.0 0x004C45E0 XB1.0 ?.
 NiPointer<BSRenderedTexture> TESObjectCELL::TakeLocalMapPicture(NiCamera* apCamera)
 {
+#ifdef VIBLIVION
+    RenderThreadTouch(RT_TOUCH_GENERAL);
+    WorldSnap::Clear();
+    SpeedTreeShader::PublishWindMatrices();
+    SpeedTreeLeafShader::PublishWindTimers();
+    STLSPData::PublishAllLeafMaps();
+#endif
     SetDeviceThreadMode(3);
     bool bHDR;
     if (g_bUseLocalMapShader && BSShaderManager::bImageSpaceEffects && BSShaderManager::eShaderLevel >= 2)

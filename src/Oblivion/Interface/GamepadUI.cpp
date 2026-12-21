@@ -27,6 +27,9 @@ enum { PAD_UP = 1, PAD_DOWN = 2, PAD_RIGHT = 4, PAD_LEFT = 5, PAD_START = 6, PAD
        PAD_A = 10, PAD_B = 11, PAD_X = 12, PAD_Y = 13, PAD_RB = 14, PAD_LB = 15, PAD_LT = 16, PAD_RT = 17,
        PAD_LY = 18, PAD_LX = 21 };
 
+// The menu cursor follows the stick at the map cursor's speed, between its deadzone and full travel.
+extern SettingT<INISettingCollection> fXenonMenuStickMapCursorMaxSpeed;
+
 SInt32 GamepadUI::PadButton(UInt8 button)
 {
     static const UInt8 buttons[] = { PAD_A, PAD_B, PAD_X, PAD_Y, PAD_LB, PAD_RB, PAD_BACK, PAD_START, PAD_LS, PAD_RS, PAD_LT, PAD_RT };
@@ -92,6 +95,42 @@ static Interface::enumGamepadButtons BackButton(Interface::enumGamepadButtons ae
 void GamepadUI::Dispatch(InterfaceManager* apManager)
 {
     Controls* pcontrols = appMain->GetControls();
+    // The stick moves the 2D cursor in the menus, as on console. A raw pad never sets
+    // bPadActive, so its stick is polled directly; its Button 1 clicks like the left mouse.
+    if (Interface::GetMenuMode())
+    {
+        SInt32 iRX = 0, iRY = 0;
+        float fFull;
+        if (pcontrols->IsPadInUse())
+        {
+            pcontrols->GetStickAxes(2, &iRX, &iRY);   // the controller's right stick, +/-32767
+            iRY = -iRY;   // the stick is up-positive, the cursor goes up when pushed up
+            fFull = 32767.0f;
+        }
+        else
+        {
+            SInt32 iRaw = pcontrols->GetRawPadIndex();
+            if (iRaw >= 0)
+            {
+                // These pads offer the stick pair that drives the menus as X/Y; the port fills
+                // joystick axes at the DirectInput property range, +/-100.
+                iRX = pcontrols->GetJoystickAxis(iRaw, 1);
+                iRY = pcontrols->GetJoystickAxis(iRaw, 2);
+            }
+            fFull = 100.0f;
+        }
+        float fLen = sqrtf((float)(iRX * iRX + iRY * iRY)) / fFull;
+        if (fLen > 0.03f)
+        {
+            if (fLen > 1.0f)
+                fLen = 1.0f;
+            float fSpeed = fXenonMenuStickMapCursorMaxSpeed.uValue.f * fLen * StickScale();
+            InterfaceManager* pim = InterfaceManager::Instance(false, true);
+            float fX = ((float)pim->GetCursorX() + (float)iRX / fFull * fSpeed) / (float)InterfaceManager::GetScreenWidth();
+            float fY = ((float)pim->GetCursorY() + (float)iRY / fFull * fSpeed) / (float)InterfaceManager::GetScreenHeight();
+            Interface::SetCursorPos(min(1.0f, max(0.0f, fX)), min(1.0f, max(0.0f, fY)));
+        }
+    }
     if (!pcontrols->IsPadInUse())
     {
         memset(s_akDir, 0, sizeof(s_akDir));

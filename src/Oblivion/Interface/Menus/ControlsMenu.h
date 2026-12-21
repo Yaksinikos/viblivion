@@ -97,16 +97,18 @@ public:
 #elif defined(VIBLIVION_SDL)
     // B back, X binding page or clear, Y defaults, d-pad walks the table; a waiting pad cell takes the press.
     virtual bool DoGamepad(Interface::enumGamepadButtons aeButton, float afValue);
-    // One table row per action: keyboard and mouse cell (id action + CELL_KEYS), pad cell (action + CELL_PAD).
-    enum { CELL_KEYS = 0xE, CELL_PAD = 0x40 };
+    // One table row per action: keyboard and mouse cell (id action + CELL_KEYS), pad cell (action + CELL_PAD),
+    // raw joystick cell (action + CELL_JOY, SDL only: ids stay below it for the pre-split layouts).
+    enum { CELL_KEYS = 0xE, CELL_PAD = 0x40, CELL_JOY = 0x80 };
     void RefreshBindings();
     // The binding page's DoIdle: a waiting cell takes its device's next press; Delete clears the cell under the mouse.
     void IdleBindings();
     void BeginBinding(Tile* apCell);
     // Unbinds a cell's action from its device (the keyboard and the mouse for a keyboard cell).
     void ClearBinding(Tile* apCell);
-    // The cell of row aiRow (list order), the pad's or the keyboard's (the pad's on a hotkey row).
-    Tile* GetCell(SInt32 aiRow, bool abPad);
+    // The cell of row aiRow (list order), the requested column if enabled, else the closest enabled one.
+    // Columns: 0 keys, 1 controller, 2 raw joystick (GetCell ignores 2 where the port has no joystick column).
+    Tile* GetCell(SInt32 aiRow, SInt32 aiCol);
     void ScrollToRow(SInt32 aiRow);
     // Pad focus to a cell, scrolled into view.
     void FocusCell(Tile* apCell);
@@ -151,6 +153,9 @@ private:
     Tile* pActive;                   // D8 waiting for a key. Name src: OR PDB
     float fSaveValue[2];            // DC. Name src: OR PDB
     bool bSuppress;                    // E4. Name src: OR PDB
+#ifdef VIBLIVION_SDL
+    Tile* pSwapLook;                // Built-in page-1 look-swap button (id 200); 0 in mod layouts.
+#endif
 #endif
 };
 

@@ -10,7 +10,11 @@ enum DEVICE
     DEVICE_KEYBOARD = 0,
     DEVICE_MOUSE = 1,
     DEVICE_JOYSTICK = 2,
-    DEVICE_COUNT = 3,
+#ifdef VIBLIVION_SDL
+    DEVICE_JOYRAW = 3,   // a pad SDL reports as a plain joystick, not a Game Controller
+#endif
+    DEVICE_COUNT = 3,   // the keyboard/mouse/controller layer: the 24-bit INI packing and menu
+                        // shortcuts stop here; DEVICE_JOYRAW binds below the controller column
 };
 
 // Steps to the next input device, wrapping after the joystick.

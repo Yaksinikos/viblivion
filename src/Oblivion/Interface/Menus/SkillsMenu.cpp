@@ -377,6 +377,10 @@ void SkillsMenu::DoIdle()
             this->pDoneButton->Set(Tile::eUser1, 1.0f);
             this->pDoneButton->Set(Tile::eTarget, 1.0f);
         }
+#ifdef VIBLIVION_SDL
+        // The pad hides Done: X continues through the console's continue tile (id 7) once user9 is set.
+        this->pMenu->Set(Tile::eUser9, NumSelected() == iNumToSelect ? 2.0f : 1.0f);
+#endif
     }
 }
 

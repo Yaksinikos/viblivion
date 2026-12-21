@@ -372,6 +372,11 @@
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiBinaryStream.h"
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiCriticalSection.h"
 #include "Port/Platform.h"
+#include "TESShared/Settings/XINISetting.h"
+
+#ifdef VIBLIVION_SDL
+extern SettingT<INISettingCollection> bSwapJoystickLookAxes;
+#endif
 #if !defined(XENON) && !defined(VIBLIVION_SDL)
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
@@ -388,6 +393,9 @@ void Controls::Poll()
         EnableJoysticks(true);   // a controller was attached or removed
         BindUnboundXboxJoystick();
     }
+    // The look-axis swap (Controls menu) is read only in the raw-joystick poll path, which
+    // game controllers never reach.
+    port::InputSetSwapJoystickLookAxes(bSwapJoystickLookAxes.uValue.b);
     for (SInt32 i = 0; i < joystickCount; ++i)
     {
         DIJOYSTATE* pState = joystickState[i];
@@ -399,6 +407,9 @@ void Controls::Poll()
     mouseState[1] = mouseState[0];
     memset(doubleClicked, 0, sizeof(doubleClicked));
     port::InputPollMouse(*(port::MouseState*)&mouseState[0]);
+    SInt32 iRawClick = GetRawPadIndex();
+    if (Interface::GetMenuMode() && iRawClick >= 0 && GetJoystickButton(iRawClick, 0, TF_NORMAL))
+        mouseState[0].rgbButtons[0] |= 0x80;   // menu clicks only: the raw pad's Button 1 presses the left mouse button
     UpdateDoubleClicks();
     PollPads();
 #else

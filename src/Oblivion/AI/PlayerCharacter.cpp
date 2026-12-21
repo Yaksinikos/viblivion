@@ -449,6 +449,10 @@ SettingT<INISettingCollection> fDlgLookMult("fDlgLookMult:Interface", 0.3f);
 // DEST PC1.2.1 0x00A25C80 XB1.2.1 ? PC1.2 0x00A259A0 PC1.1 0x009F9FE0 PC1.0 0x009E8960 XB1.0 ?.
 // GLOBAL PC1.2.1 0x00B14F38 XB1.2.1 ? PC1.2 0x00B14F38 PC1.1 0x00AFDF9C PC1.0 0x00AE4844 XB1.0 ?. Name src: OR PDB
 SettingT<INISettingCollection> bInvertYValues("bInvertYValues:Controls", false);
+#ifdef VIBLIVION_SDL
+// Swap raw-joystick look axes for 4-axis pads whose Z/Rz are reversed (Controls menu, InputSDL).
+SettingT<INISettingCollection> bSwapJoystickLookAxes("bSwapJoystickLookAxes:Controls", false);
+#endif
 // INIT PC1.2.1 0x009FE360 XB1.2.1 ? PC1.2 0x009FE080 PC1.1 0x009D1500 PC1.0 0x009C1330 XB1.0 ?.
 // DEST PC1.2.1 0x00A25CB0 XB1.2.1 ? PC1.2 0x00A259D0 PC1.1 0x009F9FF0 PC1.0 0x009E8970 XB1.0 ?.
 // GLOBAL PC1.2.1 0x00B14F40 XB1.2.1 ? PC1.2 0x00B14F40 PC1.1 0x00AFE038 PC1.0 0x00AE48E0 XB1.0 ?. Name src: OR PDB

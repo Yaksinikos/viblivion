@@ -160,6 +160,8 @@ namespace port
     bool InputPadIsController(UInt32 auiPad);
     // Returns the matching joystick slot, or the open joystick count on a miss.
     UInt32 InputXPadJoystick(UInt32 auiPad);
+    // Raw-joystick only: swap right-stick look axes (covers 4-axis layouts X,Y,Z,RZ vs X,Y,RZ,Z).
+    void InputSetSwapJoystickLookAxes(bool abSwap);
     // Harness test: attaches a virtual Xbox-style controller (A and LB held, left stick right, left trigger in,
     // d-pad up) and lets the pads report while the window is inactive.
     bool InputTestVirtualPad();
