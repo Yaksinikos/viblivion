@@ -322,6 +322,14 @@
 // GLOBAL PC1.2.1 0x00B3FCB8 XB1.2.1 0x82A854EC PC1.2 0x00BA4BB8 PC1.1 0x00B627BC PC1.0 0x00B48B54 XB1.0 ?. Name src: Gamebryo 1.2.2.6
 NiImplementRTTI(NiDefaultAVObjectPalette, NiAVObjectPalette);
 
+// Declared in NiDefaultAVObjectPalette.h; defined here so unoptimized builds emit
+// the destructor variants required by NiControllerManager's vtable.
+template <>
+NiTPointerMap<char const *, NiAVObject *>::~NiTPointerMap()
+{
+    this->RemoveAll();
+}
+
 // Name src: Gamebryo 1.2.2.6.
 // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
 void NiDefaultAVObjectPalette::CopyMembers(
