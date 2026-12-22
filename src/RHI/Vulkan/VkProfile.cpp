@@ -2,7 +2,8 @@
 //
 // [Display] bVkProfile=1 (or VK_RHI_PROFILE=1) writes VkProfile.csv: one row per presented frame with the GPU time of
 // each pass category (from timestamp queries around the engine's pass events) and CPU-side counters. Frames that
-// created pipelines or compiled shaders on the render thread are also logged to RHI.log as stalls.
+// created pipelines or compiled shaders on the render thread are logged to RHI.log when their compile time reaches
+// 1 ms; the worker's whole frame time is reported separately, not as compile time.
 #include "RHI/Vulkan/VkDevice.h"
 
 #include <algorithm>
@@ -332,11 +333,13 @@ void VulkanDevice::ProfFrameEnd(int64_t iCpuFrameTicks)
         g_aStatWorkerCpuNs += m_kProf.workerCpuNs;
         g_aStatAcquire += m_kProf.acquireTicks;
     }
-    if (m_kProf.pipelinesCreated || m_kProf.shadersCompiled)
+    double fCompileMs = (m_kProf.pipelineTicks + m_kProf.shaderTicks) * fMs;
+    if (fCompileMs >= 1.0)
     {
         static int s_iLogged;
         if (s_iLogged++ < 200)
-            Log("Vulkan: render-thread compile in frame %llu: %u pipelines (%.2f ms), %u shaders (%.2f ms), frame %.2f ms",
+            Log("Vulkan: render-thread compile in frame %llu: %u pipelines (%.2f ms), %u shaders (%.2f ms), "
+                "worker frame %.2f ms",
                 (unsigned long long)m_uiPresents, m_kProf.pipelinesCreated, m_kProf.pipelineTicks * fMs,
                 m_kProf.shadersCompiled, m_kProf.shaderTicks * fMs, iCpuFrameTicks * fMs);
     }

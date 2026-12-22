@@ -254,7 +254,7 @@ void VulkanDevice::PrewarmMain()
     if (kPending.size() > uiCap)
         kPending.resize(uiCap);
     std::atomic<size_t> aBuilt{0}, aFailed{0};
-    unsigned uiThreads = std::max(1u, std::min(8u, std::thread::hardware_concurrency() / 2));
+    unsigned uiThreads = std::max(1u, std::min(4u, std::thread::hardware_concurrency() / 2));
     while (!kPending.empty() && !m_bPrewarmStop)
     {
         std::vector<PipelineKey> kReady;
@@ -319,8 +319,11 @@ void VulkanDevice::PrewarmMain()
                         continue;
                     }
                     aBuilt++;
-                    std::lock_guard<std::mutex> kLock(m_kPrewarmMutex);
-                    m_kPrewarmed.push_back(std::make_pair(kReady[i], h));
+                    {
+                        std::lock_guard<std::mutex> kLock(m_kPrewarmMutex);
+                        m_kPrewarmed.push_back(std::make_pair(kReady[i], h));
+                    }
+                    SwitchToThread();   // POSIX SetThreadPriority is a no-op; give the render worker a turn
                 }
             });
         for (std::thread& t : kThreads)
