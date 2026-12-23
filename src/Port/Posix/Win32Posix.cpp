@@ -1348,9 +1348,11 @@ void* _aligned_realloc(void* p, size_t size, size_t alignment)
 // Process and UI
 void ExitTrace(const char* apText);
 #ifdef __SWITCH__
+void AsyncShutdown();  // FpsUnlock.cpp: the bench files' last lines; exit() runs static destructors it needs
 void ExitProcess(UINT uExitCode)
 {
     ExitTrace("ExitProcess");
+    AsyncShutdown();
     port::nx::GpuClockRestore();
     port::nx::ProfilerFinish();
     exit((int)uExitCode);
@@ -1358,6 +1360,7 @@ void ExitProcess(UINT uExitCode)
 BOOL TerminateProcess(HANDLE, UINT uExitCode)
 {
     ExitTrace("TerminateProcess");
+    AsyncShutdown();
     port::nx::GpuClockRestore();
     port::nx::ProfilerFinish();
     _exit((int)uExitCode);
@@ -1377,6 +1380,7 @@ int MessageBoxA(HWND, LPCSTR lpText, LPCSTR lpCaption, UINT uType)
 {
     fprintf(stderr, "%s: %s\n", lpCaption ? lpCaption : "Oblivion", lpText ? lpText : "");
 #ifdef __SWITCH__
+    port::nx::FlushLog();  // the dialog may be the last thing this process does
     if ((uType & 0xF0) == MB_ICONERROR)
         port::nx::ShowError(lpCaption ? lpCaption : "Oblivion", lpText ? lpText : "");
 #endif

@@ -20,6 +20,17 @@ namespace nx
     void LogMemory(const char* apTag);
     // Above the pthread default 59 (main 44), so loaders can't take its slices.
     void RaiseThreadPriority(const char* apName, int aiPriority);
+    // Written by a background thread; a stalled card drops lines after 0.5 s.
+    enum LogFile
+    {
+        LOG_RHI = 1,
+        LOG_HARNESS = 2,
+    };
+    void LogWrite(LogFile aeFile, const char* apText, unsigned long auiSize);
+    // The calling thread drops lines rather than wait for room.
+    void LogNeverWait();
+    // Writes pending log lines now, waiting up to 2 s.
+    void FlushLog();
 
     unsigned long long CurrentThreadId();
     // Docked (TV) rather than handheld.
@@ -54,7 +65,7 @@ namespace nx
     void GpuClockRestore();
     // Error applet with one button (MessageBoxA has no SDL dialog on Horizon).
     void ShowError(const char* apTitle, const char* apText);
-    // Once a frame from the event pump: logs memory now and then and notes docking changes.
+    // Once a frame: memory log (bShowStats, every 30 s) and dock changes.
     void Tick();
 
     // The dock state changed since the last call (Tick notes it); false while SWITCH_FORCE_DOCKED holds the profile.

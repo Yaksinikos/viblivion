@@ -1,5 +1,8 @@
 // Backend selection, logging and the screenshot request shared by all RHI backends.
 #include "RHI/RHI.h"
+#ifdef __SWITCH__
+#include "Port/Switch/SwitchPort.h"
+#endif
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -36,16 +39,26 @@ void Log(const char* pFormat, ...)
         acLine[uiLen++] = '\n';
         acLine[uiLen] = 0;
     }
+#ifdef __SWITCH__
+    // Async: a flush here can stall the render thread 50 ms on SD.
+    port::nx::LogWrite(port::nx::LOG_RHI, acLine, uiLen);
+#else
+    // Flushed per line so a crash keeps every line.
     EnterCriticalSection(LogLock());
+    static FILE* s_pFile;
     static bool s_bFirst = true;
-    FILE* pFile = fopen("RHI.log", s_bFirst ? "w" : "a");
-    s_bFirst = false;
-    if (pFile)
+    if (!s_pFile)
     {
-        fputs(acLine, pFile);
-        fclose(pFile);
+        s_pFile = fopen("RHI.log", s_bFirst ? "w" : "a");
+        s_bFirst = false;
+    }
+    if (s_pFile)
+    {
+        fputs(acLine, s_pFile);
+        fflush(s_pFile);
     }
     LeaveCriticalSection(LogLock());
+#endif
     OutputDebugStringA(acLine);
 }
 

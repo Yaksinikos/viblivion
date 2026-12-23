@@ -804,6 +804,7 @@ void ExitTrace(const char* apText)
     fprintf(stderr, "exit: %s\n", apText);
     fflush(stderr);
 #ifdef __SWITCH__
+    port::nx::FlushLog();   // an exit step may hang
     static bool s_bStarted;
     if (FILE* f = fopen("exittrace.txt", s_bStarted ? "a" : "w"))
     {
@@ -964,6 +965,9 @@ static std::atomic<bool> g_bRtWatchdogStop{false};
 static HANDLE g_hRtWatchdog;
 static DWORD WINAPI RtWatchdogMain(LPVOID)
 {
+#ifdef __SWITCH__
+    port::nx::LogNeverWait();
+#endif
     unsigned uiLast = g_uiRtProgress.load();
     int iStill = 0;
     for (;;)
@@ -987,6 +991,9 @@ static DWORD WINAPI RtWatchdogMain(LPVOID)
             fprintf(stderr, "RT watchdog: no progress for 20 s, main waiting on %d, render busy %d; crashing for a report\n",
                 iWait, (int)g_bRtBusy.load());
             fflush(stderr);
+#ifdef __SWITCH__
+            port::nx::FlushLog();
+#endif
             std::this_thread::sleep_for(std::chrono::seconds(1));
             if (g_uiRtProgress.load() != uiNow || !g_iRtMainWaitOn.load())
             {
