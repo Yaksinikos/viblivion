@@ -104,7 +104,6 @@ else()
         list(PREPEND VIBLIVION_INCLUDES ${SRC}/Port/Posix/include-macos)     # glibc header names
     endif()
     if(NX)
-        list(PREPEND VIBLIVION_INCLUDES ${SRC}/Port/Switch/include)
         list(APPEND VIBLIVION_DEFINES _GNU_SOURCE)   # newlib hides POSIX and GNU names under strict -std=c++NN
     endif()
     # MS compatibility as clang-cl has it (dependent-base lookup, false as a null pointer, duplicate explicit

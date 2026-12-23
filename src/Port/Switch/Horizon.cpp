@@ -194,22 +194,6 @@ namespace nx
                     armTicksToNs(armGetSystemTick() - g_uiProfStartTick) * 1e-9);
     }
 
-    // The calling thread to the cores in the mask (from apEnv, else auiDefault); 0 or 7 leaves it on every core.
-    void PinThread(const char* apName, const char* apEnv, unsigned long auiDefault)
-    {
-        const char* pEnv = getenv(apEnv);
-        unsigned long uiMask = (pEnv ? strtoul(pEnv, 0, 0) : auiDefault) & 7;
-        if (!uiMask || uiMask == 7)
-            return;
-        s32 iIdeal = (uiMask & 2) ? 1 : (uiMask & 4) ? 2 : 0;
-        Result r = svcSetThreadCoreMask(CUR_THREAD_HANDLE, iIdeal, uiMask);
-        fprintf(stderr, "Switch: %s core mask %#lx, ideal core %d (%s)\n", apName, uiMask, (int)iIdeal,
-                R_SUCCEEDED(r) ? "set" : "failed");
-        LogThreadPlacement(apName);
-    }
-
-    void PinRhiWorker() { PinThread("rhi worker", "VIBLIVION_SWITCH_RHI_MASK", 6); }
-
     // From the thread itself: logs its placement and, with SWITCH_PROFILE=1 or 2, adds it to the sampler.
     void ProfilerAddThread(const char* apName)
     {

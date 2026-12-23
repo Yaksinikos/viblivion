@@ -13,7 +13,7 @@ included.
 
 ## Highlights
 
-- Native on Windows, Linux, Mac and Switch, on Vulkan.
+- Native on Windows, Linux and Mac on Vulkan, and a deko3d backend on Switch.
 - 64-bit: big mod lists no longer run out of memory.
 - Fewer open-world stutters.
 - No frame cap, stable physics at any frame rate.

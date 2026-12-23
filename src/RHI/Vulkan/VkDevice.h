@@ -444,15 +444,11 @@ inline float DepthBiasScale(VkFormat e)
     return (e == VK_FORMAT_D16_UNORM || e == VK_FORMAT_D16_UNORM_S8_UINT) ? 65535.0f : 16777215.0f;
 }
 
-// The calling thread, cheaply (every API call compares it): a register read on the Switch, pthread_self elsewhere.
+// The calling thread, cheaply (every API call compares it).
 inline uintptr_t ThreadKey()
 {
 #ifdef _WIN32
     return GetCurrentThreadId();
-#elif defined(__SWITCH__)
-    uintptr_t u;
-    __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(u));   // the thread's TLS block, as armGetTls: one instruction
-    return u;
 #else
     return (uintptr_t)pthread_self();
 #endif

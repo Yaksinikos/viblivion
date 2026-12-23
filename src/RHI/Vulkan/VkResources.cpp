@@ -286,7 +286,7 @@ bool VulkanDevice::StagingAlloc(VkDeviceSize uiSize, StagingSlice& kOut)
                 uiPick = m_uiStagingCur;
             else
             {
-                // Only here does the GPU's progress matter: on NVK for Horizon a timeline read is a service call.
+                // Only here does the GPU's progress matter: a timeline read can be a driver call.
                 uint64_t uiGfxDone = GfxCompleted(), uiXferDone = XferCompleted();
                 // The current block is full: the next free one in order, else a new one under the cap.
                 for (uint32_t i = 1; i <= n && uiPick == ~0u; i++)

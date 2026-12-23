@@ -88,7 +88,7 @@ void* LibSym(void*, const char* name)
 }
 void CloseLib(void*) {}
 
-// Switch: the working directory is the SD card home (VkShaders beside Data).
+// OpenLib ignores the path.
 std::string ExeDir() { return "./"; }
 #else
 #ifdef __APPLE__

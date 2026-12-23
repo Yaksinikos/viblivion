@@ -42,9 +42,6 @@ namespace nx
     void ProfilerFinish();
     // From a thread itself: logs its core and priority and, when profiling, samples it alongside the main thread.
     void ProfilerAddThread(const char* apName);
-    // From the RHI worker: keeps it off the main thread's core 0. VIBLIVION_SWITCH_RHI_MASK (nxlink NAME=value) is the
-    // allowed core mask, 6 (cores 1 and 2) by default, 2 to pin it to core 1, 7 or 0 for every core.
-    void PinRhiWorker();
     void ProfilerDropThread();  // from a registered thread before it ends
     // CPU time the calling thread has run, in ns.
     unsigned long long ThreadCpuNs();
