@@ -2669,6 +2669,16 @@ inline NiCamera* Main::WorldRootCamera()
     return spWorldRoot->GetCamera();
 }
 
+#ifdef VIBLIVION
+// With the render thread idle, before Swap (RenderThread.h).
+static void RunHeldFrameWork()
+{
+    if (g_bIOPostProcessDeferred)
+        ((IOManager*)pIOManager)->UpdateQueue();  // clears the flag
+    GrassRunDeferredUpdate();
+}
+#endif
+
 #ifdef XENON
 // Exit to the dashboard: requested, and launched once the confirmation finishes. Names unknown.
 // GLOBAL PC1.2.1 - XB1.2.1 0x82AF12BB PC1.2 - PC1.1 - PC1.0 - XB1.0 ?. Name src: inferred
@@ -2773,7 +2783,13 @@ void Main::OnIdle()
     pModelLoader->PumpQueue();
 #else
     // 1.2 change: the IO manager's post-process queue replaces the model loader pump.
+#ifdef VIBLIVION
+    g_bIOFrameStart = true;
+#endif
     ((IOManager*)pIOManager)->UpdateQueue();
+#ifdef VIBLIVION
+    g_bIOFrameStart = false;
+#endif
 #endif
 #ifdef VIBLIVION
     FpsUnlock::ProfMark(1);  // io: IOManager post-process queue
@@ -3039,6 +3055,7 @@ void Main::OnIdle()
 #ifdef VIBLIVION
     FpsUnlock::ProfMark(7);  // ui: debug text, Interface idle, loading-after-wait
     RenderThreadSync();
+    RunHeldFrameWork();
     // A door's autosave runs from Swap's fade-in: on main, so the save sees no frame in flight and the watchdog
     // doesn't take a slow one for a hang.
     if (!FpsUnlock::bOptRenderThread || Interface::GetMenuMode() || Interface::GetLoadingMenuVisible()
@@ -3305,6 +3322,9 @@ void Main::RenderMenuBackground()
 #endif
     if (!pPlayer->GetParentCell() || !pPlayer->Get3D())
         return;
+#ifdef VIBLIVION
+    RunHeldFrameWork();  // a menu keeps this capture, so attach loads first
+#endif
     SetDeviceThreadMode(3);
     if (Main::spMenuBGTexture)
         BSShaderManager::pTextureManager->ReturnRenderedTexture(Main::spMenuBGTexture);
