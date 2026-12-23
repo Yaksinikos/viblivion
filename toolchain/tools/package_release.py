@@ -173,6 +173,8 @@ def main():
             notices['sse2neon'] = 'sse2neon/sse2neon.h'
         for n, h in notices.items():
             open(os.path.join(lic, n + '-LICENSE.txt'), 'w', newline='\n').write(mit_notice(os.path.join(TP, h)))
+        fsr = os.path.join(ROOT, 'src', 'RHI', 'Vulkan', 'VkFsrGlsl.h')   # the FSR 1 shaders port AMD's MIT code
+        open(os.path.join(lic, 'AMD-FSR-LICENSE.txt'), 'w', newline='\n').write(mit_notice(fsr))
         if a.platform == 'windows-x64':   # shaderc_shared.dll; Linux and macOS link glslang
             for fn, (url, sha) in SHADERC_LICENSES.items():
                 open(os.path.join(lic, fn), 'wb').write(fetch(url, sha))

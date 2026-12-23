@@ -2,6 +2,7 @@
 // return what D3D9 returns, block sizes for lock pitches, and CPU conversions for formats Vulkan lacks.
 #pragma once
 
+#include "RHI/DDS.h"
 #include "RHI/Vulkan/VkCommon.h"
 
 namespace rhi
@@ -47,15 +48,8 @@ inline uint32_t MipDim(uint32_t v, uint32_t uiLevel) { return (v >> uiLevel) ? (
 void ConvertRows(const FormatInfo& kInfo, const uint8_t* pSrc, uint32_t uiSrcPitch, uint8_t* pDst,
                  uint32_t uiDstPitch, uint32_t uiWidth, uint32_t uiRows);
 
-// Parsed DDS file: format, dimensions and a pointer to the level data (D3D9 layout, faces then levels).
-struct DDSInfo
-{
-    D3DFORMAT format;
-    D3DRESOURCETYPE type;  // D3DRTYPE_TEXTURE, D3DRTYPE_CUBETEXTURE or D3DRTYPE_VOLUMETEXTURE
-    uint32_t width, height, depth, levels;
-    const uint8_t* data;
-    size_t dataSize;
-};
+// rhi::ParseDDS (RHI/DDS.h), false also for formats this backend lacks.
+using rhi::DDSInfo;
 bool ParseDDS(const void* pData, size_t uiSize, DDSInfo& kOut);
 
 }  // namespace vk
