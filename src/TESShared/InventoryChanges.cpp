@@ -1343,6 +1343,20 @@ bool InventoryChanges::SetBestSoulGem(Actor* apActor)
     return false;
 }
 
+static const SInt32 kMaxScriptInitCount = 0x7FFF;
+
+static SInt32 BoundedScriptInitCount(SInt32 aiCount)
+{
+    const UInt32 uiCount = aiCount < 0 ? 0u - static_cast<UInt32>(aiCount)
+                                       : static_cast<UInt32>(aiCount);
+    if (uiCount > kMaxScriptInitCount)
+    {
+        Warning("InitScripts: item count %d clamped to %d.", aiCount, kMaxScriptInitCount);
+        return kMaxScriptInitCount;
+    }
+    return static_cast<SInt32>(uiCount);
+}
+
 // Name src: OR PDB.
 // FUNCTION PC1.2.1 0x0048E060 XB1.2.1 0x821C2778 PC1.2 0x0048DE90 PC1.1 0x00483D70 PC1.0 0x00483F00 XB1.0 ?.
 void InventoryChanges::InitScripts()
@@ -1354,7 +1368,7 @@ void InventoryChanges::InitScripts()
         TESBoundObject* pObj = pcont->pObj;
         TESScriptableForm* scriptable = dynamic_cast<TESScriptableForm*>((TESForm*)pObj);
         Script* pScript = scriptable ? scriptable->GetFormScript() : 0;
-        SInt32 tmpcount = abs(pcont->i_count);
+        SInt32 tmpcount = BoundedScriptInitCount(pcont->i_count);
         if (!pScript || tmpcount <= 0)
             continue;
         ItemChange* pchange = GetObjectInList(pList->m_item->pObj, true, 0);
@@ -1386,7 +1400,7 @@ void InventoryChanges::InitScripts()
                     tmpcount--;
                 }
             }
-            for (UInt32 i = tmpcount; i; i--)
+            for (SInt32 i = tmpcount; i > 0; i--)
             {
                 ExtraDataList* pextra = new ExtraDataList;
                 pchange->pExtraObjectList->AddHead(pextra);
@@ -1425,7 +1439,7 @@ void InventoryChanges::InitScripts()
             break;
         TESScriptableForm* scriptable = dynamic_cast<TESScriptableForm*>((TESForm*)pchange->GetContainerObject());
         Script* pScript = scriptable ? scriptable->GetFormScript() : 0;
-        SInt32 tmpcount = abs(pchange->iNumber);
+        SInt32 tmpcount = BoundedScriptInitCount(pchange->iNumber);
         if (!pScript || tmpcount <= 0)
             continue;
         if (!pchange->GetScript())
@@ -1450,7 +1464,7 @@ void InventoryChanges::InitScripts()
                     tmpcount--;
                 }
             }
-            for (UInt32 i = tmpcount; i; i--)
+            for (SInt32 i = tmpcount; i > 0; i--)
             {
                 ExtraDataList* pextra = new ExtraDataList;
                 pchange->pExtraObjectList->AddHead(pextra);
