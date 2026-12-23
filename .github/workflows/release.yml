@@ -2,12 +2,12 @@
 # .github/release-notes.md; macOS is attached if it builds and never holds the release back. A manual run builds
 # the platforms ticked, at ref (any commit, branch or tag; empty = the branch the run is started on), and uploads
 # them as artifacts only. A platform job is added by uploading an artifact named viblivion-<platform> and listing
-# the job under the release job's needs.
+# the job under the release job's needs. A ci-* tag builds like a release and publishes nothing.
 name: release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', 'ci-*']
   workflow_dispatch:
     inputs:
       ref:
@@ -278,7 +278,8 @@ jobs:
 
   release:
     if: >-
-      !cancelled() && github.ref_type == 'tag' && needs.windows.result == 'success' &&
+      !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') &&
+      needs.windows.result == 'success' &&
       needs.linux.result == 'success' && needs.switch.result == 'success'
     needs: [windows, linux, switch, macos]
     runs-on: ubuntu-24.04
