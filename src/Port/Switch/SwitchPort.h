@@ -18,6 +18,8 @@ namespace nx
     HeapStats GetHeapStats();
     // Writes "<tag>: heap used/peak/total MB" to the log.
     void LogMemory(const char* apTag);
+    // Above the pthread default 59 (main 44), so loaders can't take its slices.
+    void RaiseThreadPriority(const char* apName, int aiPriority);
 
     unsigned long long CurrentThreadId();
     // Docked (TV) rather than handheld.

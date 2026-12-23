@@ -845,6 +845,7 @@ namespace
         g_kRtThreadId = std::this_thread::get_id();
 #ifdef __SWITCH__
         port::nx::ProfilerAddThread("render");
+        port::nx::RaiseThreadPriority("render", 0x2D);   // under main (0x2C), over the loaders (0x3B)
 #endif
         for (;;)
         {

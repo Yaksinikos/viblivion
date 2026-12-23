@@ -500,6 +500,12 @@ namespace
     }
 }
 
+void port::nx::RaiseThreadPriority(const char* apName, int aiPriority)
+{
+    Result rc = svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)aiPriority);
+    fprintf(stderr, "Switch: %s thread priority %#x%s\n", apName, aiPriority, R_FAILED(rc) ? " refused" : "");
+}
+
 extern "C" int __wrap_pthread_create(pthread_t* pThread, const pthread_attr_t* pAttr, void* (*pfnStart)(void*),
                                      void* pArg)
 {
