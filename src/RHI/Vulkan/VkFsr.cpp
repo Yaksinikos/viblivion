@@ -268,8 +268,9 @@ void VulkanDevice::W_FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness)
         W_StretchRect(pSrc, 0, pDst, 0, D3DTEXF_LINEAR);
 }
 
-HRESULT VulkanDevice::FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness)
+HRESULT VulkanDevice::FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness, bool bFast)
 {
+    (void)bFast;  // FSR 1 only
     if (!pSrc || !pDst)
         return D3DERR_INVALIDCALL;
     CsRef<Surface> kS(pSrc), kD(pDst);

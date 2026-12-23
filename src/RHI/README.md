@@ -226,6 +226,76 @@ dynamic rendering are private to `Vulkan/`. A GLES 3.x backend (for example the 
 - Budget: the profiler's `ns_per_draw` and `ns_per_state` columns are the numbers to watch; at ~1,000 draws per frame
   an A53 needs well under 10 us per draw including the driver.
 
+## deko3d backend
+
+`Deko3d/` implements the RHI on deko3d, the Switch's only renderer (`VIBLIVION_DEKO3D`). Switch builds compile it in
+place of the Vulkan backend, taking from `Vulkan/` only the backend-neutral shader generators (`DxsoTranslator.cpp`,
+`VkFixedFunction.cpp`); everything lives in `rhi::dk` except `rhi::CreateDeko3dInstance`.
+
+- Files: `DkDevice.cpp` (creation, submission, swapchain and Present, targets, clears, queries, state setters),
+  `DkDraw.cpp` (draw state, constants, vertex input, samplers, shader worker), `DkResources.cpp` (textures, buffers,
+  uploads, copies, DDS, screenshots), `DkMemory.cpp` (heaps, pools, fence timeline), `DkFormats.cpp`, `DkMipGen.cpp`,
+  `DkInstance.cpp` (caps, modes, format checks). Shaders come from `DkShaders.h` (`ShaderLibrary`).
+- Recording: device calls record straight into one command buffer under the device mutex; Present submits it.
+  One thread is the render thread (the last that drew); its state calls skip the mutex. Loader threads upload
+  through a batch of their own, submitted ahead of the next frame list. Each list has a serial and a fence; memory,
+  descriptor slots and query slots are reused once their serial's fence has passed. Uses recorded in an upload batch
+  carry the open frame list's serial: the batch's own is newer but runs earlier.
+- deko3d sets all 8 clip distances and the vertex point size on for good: every vertex shader writes all 8 clip
+  distances and `gl_PointSize` (`DkGlsl.cpp`), else the hardware clips on garbage.
+- deko3d sizes an image's block height from 1.5x its height but lays out mip offsets with level 0's block shrunk:
+  images up to 8 block rows high (BC up to 32 px) overlapped their next level. Every 2D image passes a block
+  height that already fits (`DkImageFlags_CustomTileSize`).
+- No pipeline objects: a draw re-emits only the state that differs from what the list already has. Constants go
+  into persistent per-stage uniform blocks with `dkCmdBufPushConstants`: the dirty registers the shader reads, and
+  the changed parts of the fixed-function block. Alpha test is the
+  hardware's, with the reference offset by half a step to match D3D9's 8-bit compare.
+- Textures: one image descriptor per texture and deduplicated sampler descriptors (never freed, 2048 at most) in one
+  CPU-written array. Copies use the copy engine, StretchRect and mip generation the 2D engine.
+- Memory: images and static buffers in blocks of `iRHIHeapBlockMB`, empty blocks kept up to `iRHIHeapKeepMB`;
+  static buffers locked more than once keep a CPU-cached copy, as the CPU reads uncached memory slowly;
+  dynamic buffers, transient data and descriptors in memory that bypasses the GPU L2, because the CPU writes it while
+  the GPU reads nearby bytes. Transient memory and staging follow `iRHIUploadRing*` and `iRHIStaging*`.
+  A copy into an L2-cached buffer is followed by an L2 flush in the same list: a dirty line written back later could
+  overwrite the CPU's next in-place write.
+- Present: the back buffer is blitted with aspect kept (black bars) onto a 1920x1080 (docked) or 1280x720
+  (handheld) swapchain, recreated when the dock state changes. A gamma ramp other than identity is drawn through
+  instead (FSR's vertex shader and a ramp pixel shader, `GammaPixelGlsl`).
+- Emulators: Ryujinx takes at most 2 KB per inline constant update, so pushes are split into 2 KB pieces. Eden
+  ignores `DkVtxAttribState.isBgra`: D3DCOLOR vertex colours show red and blue swapped there, not on hardware.
+- FSR: with `iFSRQuality=1`, `FsrUpscale` runs the Vulkan backend's EASU and RCAS passes (`VkFsrGlsl.h`, in the
+  pack); by default (0) RCAS alone sharpens a bilinear upscale in one pass (`DkFsrGlsl.h`, in the pack): 0.9 ms
+  against 5 ms in handheld mode. A bilinear 2D-engine blit when the pack lacks the shaders. RHI.log names the mode in
+  use when it changes: `FSR ready, fast` or `FSR ready, quality` (FSR 1), with ` (no fast shader)` when fast falls
+  back to quality.
+- Settings (environment): `VIBLIVION_DK_ZCULL=0` turns zcull off (on by default; a depth copy, a pixel shader that
+  writes depth or a depth clear below 0.5 makes the next depth bind invalidate it), `VIBLIVION_DK_COMPRESS=0` turns
+  off render target compression, `VIBLIVION_DK_SHADERBLIT=0` keeps every StretchRect blit on the 2D engine (by
+  default scaled ones draw with FSR's vertex shader and a sampling pixel shader; `=1` makes 1:1 format blits draw too).
+- Logging: `RHI.log` and stderr (`viblivion.log`) go through the port's log writer thread, which writes the SD card in
+  chunks. The counters block (every 1000 presents) and the memory line (every 5000) come only with `bShowStats` or
+  `VIBLIVION_DK_GPUTIME`; normal play logs nothing on a timer.
+- Diagnostics (environment), each found a real bug:
+  - `VIBLIVION_DK_TRACE=<s>:<frames>`: a text trace of those frames (every draw's state, shaders, textures, clears,
+    target binds, queries) to `sdmc:/switch/oblivion/DkTrace-<n>.txt`.
+  - `VIBLIVION_DK_DUMPRT=<s>`: BMPs of a blur chain's targets (from `<s>` s on, the first frame with a draw into a
+    target of at most 512x512 that samples a larger render target; each step waits for the GPU) to
+    `sdmc:/switch/oblivion/DkDump-*.bmp`, listed in `DkDump.txt`.
+  - `VIBLIVION_DK_GPUTIME=1`: GPU time per frame and per render target pass in RHI.log and the overlay.
+    `VIBLIVION_DK_GPUTIME=2[:<s>[:<frames>]]` also times every draw of those frames (default 0 and 30) by shader pair
+    (relative figures; all pairs in `sdmc:/switch/oblivion/DkGpuDraws.txt`) and lists draws over 300 us.
+  - `VIBLIVION_DK_KILL=<mask>` skips draws by class (1 relative constant addressing, 2 alpha blended, 4 blend
+    weights, 8 fixed function, 16 over 64 VS constants). `VIBLIVION_DK_NOQUERY=1` answers occlusion queries visible.
+  - `VIBLIVION_DK_NOCACHE=<mask>` turns off redundancy caches (1 state and bindings, 2 constants and state blocks,
+    4 static buffer mirrors, 8 in-place static buffer writes).
+  - `VIBLIVION_DK_SYNC=1` waits for the GPU after every submit, `VIBLIVION_DK_BARRIER_ALL=1` puts a full barrier with
+    every invalidate before each draw and copy, `VIBLIVION_DK_DEPTHCLAMP=1` clamps depth in every draw,
+    `VIBLIVION_DK_MAXLOD=<n>` caps every game sampler's LOD.
+  - `VIBLIVION_DK_SCHED=2` rewrites loaded shader code to run fully serial (6-cycle stalls, every barrier waited).
+  - `sdmc:/switch/oblivion/dkdiag.txt` (`NAME=value` lines) sets any of these that argv did not, for emulators.
+- Not done: multisampling (reported unsupported), sRGB and vertex texture queries, A2R10G10B10 and A4R4G4B4 render
+  targets.
+
 ## No DirectX SDK
 
 - D3D9 plain data (enums, descs, D3DMATRIX, D3DCAPS9, HRESULTs): `D3D9Defs.h`, the subset the engine uses.

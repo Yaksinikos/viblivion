@@ -33,7 +33,7 @@ Build steps for every platform, plus debugging and lint, are in the wiki's
 ## Running
 
 Download your platform's archive from [Releases](https://github.com/new-coke/viblivion/releases). Each has a
-VIBLIVION-README.txt with the steps. Every platform needs Vulkan 1.2.
+VIBLIVION-README.txt with the steps. Windows, Linux and macOS need Vulkan 1.2; the Switch renders on deko3d.
 
 - Windows: extract into your Oblivion folder and run Oblivion64.exe.
 - macOS 13.3 or newer: extract into a folder holding the game's Data, run xattr -dr com.apple.quarantine on that folder
@@ -62,7 +62,9 @@ Most settings change in-game, in the Video and Controls menus. Oblivion.ini keys
 - [Display] iAdaptiveMinScale=60: lowest resolution scale adaptive resolution drops to
 - [Display] iUIScale=100: interface size in percent, 75 to 150
 - [Display] bShowStats=0: performance overlay, toggled with L + R + Minus on a pad
-- [Display] bFSR=0: upscale a scaled scene with AMD FSR 1 instead of bilinear filtering; Switch only, on in its preset
+- [Display] bFSR=0: upscale a scaled scene with AMD FSR instead of bilinear filtering; Switch only, on in its preset
+- [Display] iFSRQuality=0: FSR mode, 0 sharpening over a bilinear upscale (about 1 ms a frame), 1 FSR 1's
+  edge-adaptive upscale too (about 5 ms, a little more detail); Switch only
 - [Display] fFSRSharpness=0.2: FSR sharpening in stops, 0 the sharpest; Switch only
 - [Controls] fJoystickLookSensitivity=0.002: stick look sensitivity, apart from the mouse's
 - [Controls] fJoystickLookAccelStart=0.5, fJoystickLookAccelTime=0.4: stick look starts at half speed and reaches

@@ -36,9 +36,9 @@ extern NiColorA g_akCopyBlurData[];
 #include "RHI/RHI.h"
 
 #ifdef __SWITCH__
-// FSR 1 for a scaled scene (Switch only): the image space chain runs at the scene size and EASU + RCAS upscale its
-// result. Read each frame, so the Video menu row takes effect at once.
+// FSR upscale of the scene; iFSRQuality 0: RCAS over bilinear, 1: EASU + RCAS.
 SettingT<INISettingCollection> bFSR("bFSR:Display", false);
+SettingT<INISettingCollection> iFSRQuality("iFSRQuality:Display", 0);
 SettingT<INISettingCollection> fFSRSharpness("fFSRSharpness:Display", 0.2f);   // stops: 0 sharpest
 #endif
 #endif
@@ -658,7 +658,8 @@ void BSImageSpaceRenderer::RenderEffects(NiRenderer* apOwner, BSRenderedTexture*
     {
         NiDX92DBufferData* pSrc = (NiDX92DBufferData*)pFsr->GetTexture()->GetBuffer()->GetRendererData();
         NiDX92DBufferData* pDst = (NiDX92DBufferData*)pBack->GetBufferRendererData(0);
-        rhi::g_pActiveDevice->FsrUpscale(pSrc->GetSurface(), pDst->GetSurface(), fFSRSharpness.uValue.f);
+        rhi::g_pActiveDevice->FsrUpscale(pSrc->GetSurface(), pDst->GetSurface(), fFSRSharpness.uValue.f,
+                                         iFSRQuality.uValue.i < 1);
         BSShaderManager::pTextureManager->ReturnRenderedTexture(pFsr);
     }
 #endif

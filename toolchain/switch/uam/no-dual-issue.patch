@@ -1,0 +1,15 @@
+--- a/mesa-imported/codegen/nv50_ir_target_gm107.cpp
++++ b/mesa-imported/codegen/nv50_ir_target_gm107.cpp
+@@ -297,8 +297,10 @@
+    DualIssueClass ac = getDualIssueClass(a);
+    DualIssueClass bc = getDualIssueClass(b);
+ 
+-   // Dual issue is allowed if the first instruction is ALU, and the second is not
+-   return ac == ALU && bc != ALU;
++   // Never: pairs issued this way read wrong operands on hardware (emulators ignore it); upstream Mesa never dual-issues.
++   (void)ac;
++   (void)bc;
++   return false;
+ }
+ 
+ // Return the number of stall counts needed to complete a single instruction.

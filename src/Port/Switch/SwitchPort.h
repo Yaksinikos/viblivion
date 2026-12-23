@@ -1,4 +1,4 @@
-// Nintendo Switch services for the POSIX shim, platform layer and Vulkan backend. Horizon.cpp implements them on
+// Nintendo Switch services for the POSIX shim, platform layer and renderer. Horizon.cpp implements them on
 // libnx without Win32Compat.h (libnx's Thread, Mutex and Event clash with the engine's names); SwitchIni.cpp is the
 // engine side. Plain types only, so both can include this.
 #ifndef PORT_SWITCHPORT_H
@@ -24,9 +24,9 @@ namespace nx
     bool IsDocked();
     // FastLoad boost: CPU at 1785 MHz, GPU at its minimum. For loading only.
     void SetCpuBoost(bool abOn);
-    // libnx's default NWindow, for VK_NN_vi_surface.
+    // libnx's default NWindow*, for dkSwapchainMaker.
     void* DefaultWindow();
-    // Frees buffers another user configured on the default NWindow, so the Vulkan swapchain can size it.
+    // Frees the buffers SDL's EGL surface set; call before the swapchain.
     void ClaimDefaultWindow();
     // The application has the foreground (not suspended behind the HOME menu or an applet).
     bool IsInFocus();

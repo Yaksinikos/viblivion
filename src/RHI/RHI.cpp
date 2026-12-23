@@ -54,10 +54,33 @@ Instance* CreateInstance(Backend eBackend)
     StartProfilerForCurrentThread();
     Instance* pInstance = 0;
     (void)eBackend;
+#if defined(VIBLIVION_DEKO3D)
+    pInstance = CreateDeko3dInstance();
+    Log("RHI: deko3d backend %s", pInstance ? "created" : "FAILED");
+#else
     pInstance = CreateVulkanInstance();
     Log("RHI: Vulkan backend %s", pInstance ? "created" : "FAILED");
+#endif
     return pInstance;
 }
+
+#if defined(VIBLIVION_DEKO3D)
+// The Vulkan backend defines these; deko3d builds don't compile it.
+namespace dk
+{
+FrameStats TakeFrameStats();
+void GetFrameTotals(uint64_t& auiPresents, double& afGpuWaitMs);
+void ShutdownForExit();
+}  // namespace dk
+
+FrameStats TakeFrameStats() { return dk::TakeFrameStats(); }
+
+void GetFrameTotals(uint64_t& auiPresents, double& afGpuWaitMs) { dk::GetFrameTotals(auiPresents, afGpuWaitMs); }
+
+void ShutdownForExit() { dk::ShutdownForExit(); }
+
+uint32_t g_uiStageGen;
+#endif
 
 Device* g_pActiveDevice;
 

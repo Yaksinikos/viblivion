@@ -658,7 +658,7 @@ public:
                         const RECT* pDestRect, D3DTEXTUREFILTERTYPE Filter);
     HRESULT W_ColorFill(Surface* pSurface, const RECT* pRect, D3DCOLOR color);
     HRESULT W_Reset(D3DPRESENT_PARAMETERS* pPresentationParameters);
-    HRESULT FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness) override;
+    HRESULT FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness, bool bFast) override;
     void W_FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness);
     void W_BeginEvent(const char* pName);
     void W_EndEvent();

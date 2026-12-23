@@ -230,28 +230,24 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # NVK compiles its Rust for the build host, so arm64; the rest builds in the pinned devkitA64 image from deps.env.
+  # deko3d, in the pinned devkitA64 image from deps.env (switch-dev has deko3d). No game data here, so dksh.pack holds
+  # the fixed-function shaders only and libuam compiles the game's on the Switch at first use (then the SD cache).
   switch:
     if: github.event_name != 'workflow_dispatch' || inputs.switch
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 240
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      # Same inputs as build-nvk.sh's stamp, which skips the build when the restored driver matches.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/nvk-switch
-          key: nvk-switch-${{ hashFiles('toolchain/switch/build-nvk.sh', 'toolchain/switch/package-nvk.sh', 'toolchain/switch/deps.env') }}
-      - run: sh toolchain/switch/build-nvk.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ffmpeg-switch
           key: ffmpeg-switch-${{ hashFiles('toolchain/tools/build_ffmpeg.sh', 'toolchain/switch/deps.env') }}
       - run: python3 -I toolchain/tools/get_deps.py
-      # The image has devkitA64, libnx, the portlibs, cmake and ninja; toolchain-switch.cmake wants clang on PATH.
+      # The image has devkitA64, libnx, deko3d, the portlibs, cmake, ninja and gcc; toolchain-switch.cmake and
+      # dksh_pack want clang on PATH, build-uam.sh meson, bison, flex and mako (uam's meson.build imports distutils).
       - name: Build and package
         run: |
           v=$GITHUB_REF_NAME; [ "$GITHUB_REF_TYPE" = tag ] || v=dev-$(git rev-parse --short=7 HEAD)
@@ -260,14 +256,15 @@ jobs:
             bash -euo pipefail -c '
               trap "chown -R \"\$OWNER\" build dist 2>/dev/null || true" EXIT
               apt-get update -qq
-              apt-get install -y -qq --no-install-recommends clang-19 >/dev/null
+              apt-get install -y -qq --no-install-recommends clang-19 meson bison flex python3-mako \
+                python3-distutils >/dev/null
               ln -sf /usr/bin/clang-19 /usr/local/bin/clang
               ln -sf /usr/bin/clang++-19 /usr/local/bin/clang++
               [ -f build/ffmpeg-switch/lib/libavcodec.a ] ||
                 bash toolchain/tools/build_ffmpeg.sh switch "$PWD/build/ffmpeg-switch"
-              sh toolchain/switch/build-glslang.sh
               sh toolchain/switch/build-openal.sh
-              cmake --preset switch -DNX_VERSION="${V#v}"
+              sh toolchain/switch/build-uam.sh
+              cmake --preset switch -DCMAKE_BUILD_TYPE=Release -DNX_VERSION="${V#v}"
               ninja -C build/switch nro
               sh toolchain/switch/package.sh
               mv dist/oblivion-switch.zip "dist/viblivion-$V-switch.zip"'

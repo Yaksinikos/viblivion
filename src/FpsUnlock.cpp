@@ -929,7 +929,9 @@ void FpsUnlock::DrawStats()
             n += sprintf(s_aacLine[2] + n, "  %u passes  %u transitions", (UInt32)(k.uiPasses / fN),
                 (UInt32)(k.uiTransitions / fN));
             if (k.uiGpuFrames)
-                sprintf(s_aacLine[2] + n, "  gpu busy %.1f ms", k.fGpuMs / k.uiGpuFrames);
+                n += sprintf(s_aacLine[2] + n, "  gpu busy %.1f ms", k.fGpuMs / k.uiGpuFrames);
+            if (k.fGpuP95Ms > 0)
+                sprintf(s_aacLine[2] + n, " p95 %.1f", k.fGpuP95Ms);
             // who waits on whom: the worker's frame split into waiting for the stream, acquiring and the rest, its
             // CPU time (less than busy when another thread shares its core); the main thread blocked at iRHIQueueDepth
             sprintf(s_aacLine[4],
