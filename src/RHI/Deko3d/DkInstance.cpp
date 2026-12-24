@@ -130,7 +130,10 @@ HRESULT DInstance::CheckDeviceMultiSampleType(UINT Adapter, D3DDEVTYPE, D3DFORMA
         *pQualityLevels = 1;
     if (Adapter != 0)
         return D3DERR_INVALIDCALL;
-    return MultiSampleType == D3DMULTISAMPLE_NONE ? D3D_OK : D3DERR_NOTAVAILABLE;
+    return MultiSampleType == D3DMULTISAMPLE_NONE || MultiSampleType == D3DMULTISAMPLE_2_SAMPLES ||
+                   MultiSampleType == D3DMULTISAMPLE_4_SAMPLES
+               ? D3D_OK
+               : D3DERR_NOTAVAILABLE;
 }
 
 HRESULT DInstance::CheckDepthStencilMatch(UINT Adapter, D3DDEVTYPE, D3DFORMAT, D3DFORMAT, D3DFORMAT DepthStencilFormat)

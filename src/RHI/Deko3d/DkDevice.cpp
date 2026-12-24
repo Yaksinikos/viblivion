@@ -87,11 +87,6 @@ bool DDevice::Init(HWND hWnd, D3DPRESENT_PARAMETERS* pParams, std::string& kErro
         CurrentDisplaySize(m_kParams.BackBufferWidth, m_kParams.BackBufferHeight);
     if (m_kParams.BackBufferFormat == D3DFMT_UNKNOWN)
         m_kParams.BackBufferFormat = D3DFMT_X8R8G8B8;
-    if (m_kParams.MultiSampleType != D3DMULTISAMPLE_NONE)
-    {
-        Log("deko3d: multisampling is not supported; the back buffer is single-sample");
-        m_kParams.MultiSampleType = D3DMULTISAMPLE_NONE;
-    }
     *pParams = m_kParams;
     LoadDiagFile();
     m_bCompress = !getenv("VIBLIVION_DK_COMPRESS") || atoi(getenv("VIBLIVION_DK_COMPRESS"));
@@ -489,7 +484,7 @@ bool DDevice::CreateBackBuffer(std::string& kError)
         eFormat = D3DFMT_X8R8G8B8;
     Surface* p = 0;
     if (FAILED(CreateStandaloneSurface(m_kParams.BackBufferWidth, m_kParams.BackBufferHeight, eFormat, D3DPOOL_DEFAULT,
-                                       D3DUSAGE_RENDERTARGET, &p)))
+                                       D3DUSAGE_RENDERTARGET, &p, m_kParams.MultiSampleType)))
     {
         kError = "back buffer";
         return false;
@@ -500,14 +495,37 @@ bool DDevice::CreateBackBuffer(std::string& kError)
     {
         p = 0;
         if (FAILED(CreateStandaloneSurface(m_kParams.BackBufferWidth, m_kParams.BackBufferHeight,
-                                           m_kParams.AutoDepthStencilFormat, D3DPOOL_DEFAULT, D3DUSAGE_DEPTHSTENCIL,
-                                           &p)))
+                                           m_kParams.AutoDepthStencilFormat, D3DPOOL_DEFAULT, D3DUSAGE_DEPTHSTENCIL, &p,
+                                           m_kParams.MultiSampleType)))
         {
             kError = "auto depth-stencil";
             return false;
         }
         m_pAutoDepth = static_cast<DSurface*>(p);
         DropDeviceRef(*m_pAutoDepth->m_pStorage);
+    }
+    if (m_pBackBuffer->m_pStorage->ms)
+    {
+        p = 0;
+        if (FAILED(CreateStandaloneSurface(m_kParams.BackBufferWidth, m_kParams.BackBufferHeight, eFormat,
+                                           D3DPOOL_DEFAULT, D3DUSAGE_RENDERTARGET, &p)))
+        {
+            kError = "single-sample back buffer";
+            return false;
+        }
+        m_pBackBuffer1x = static_cast<DSurface*>(p);
+        DropDeviceRef(*m_pBackBuffer1x->m_pStorage);
+        p = 0;
+        if (m_pAutoDepth && FAILED(CreateStandaloneSurface(m_kParams.BackBufferWidth, m_kParams.BackBufferHeight,
+                                                           m_kParams.AutoDepthStencilFormat, D3DPOOL_DEFAULT,
+                                                           D3DUSAGE_DEPTHSTENCIL, &p)))
+        {
+            kError = "single-sample auto depth-stencil";
+            return false;
+        }
+        m_pAutoDepth1x = static_cast<DSurface*>(p);
+        if (m_pAutoDepth1x)
+            DropDeviceRef(*m_pAutoDepth1x->m_pStorage);
     }
     SetRenderTarget(0, m_pBackBuffer);
     for (uint32_t i = 1; i < kMaxRenderTargets; i++)
@@ -520,12 +538,32 @@ bool DDevice::CreateBackBuffer(std::string& kError)
 
 void DDevice::ReleaseBackBuffer()
 {
-    for (DSurface** pp : {&m_pBackBuffer, &m_pAutoDepth})
+    if (m_bBackBufferSingle)
+        SwapBackBufferSamples();
+    for (DSurface** pp : {&m_pBackBuffer, &m_pAutoDepth, &m_pBackBuffer1x, &m_pAutoDepth1x})
         if (*pp)
         {
             (*pp)->Release();
             *pp = 0;
         }
+}
+
+void DDevice::SwapBackBufferSamples()
+{
+    auto Swap = [](DSurface* a, DSurface* b) {
+        TexStorage& s = *a->m_pStorage;
+        TexStorage& t = *b->m_pStorage;
+        std::swap(s.image, t.image);
+        std::swap(s.mem, t.mem);
+        std::swap(s.imageId, t.imageId);
+        std::swap(s.ms, t.ms);
+        t.lastUse = s.lastUse.exchange(t.lastUse);
+    };
+    Swap(m_pBackBuffer, m_pBackBuffer1x);
+    if (m_pAutoDepth1x)
+        Swap(m_pAutoDepth, m_pAutoDepth1x);
+    m_bBackBufferSingle = !m_bBackBufferSingle;
+    m_bRTDirty = true;
 }
 
 bool DDevice::CreateSwapchain()
@@ -707,11 +745,12 @@ HRESULT DDevice::Present(const RECT*, const RECT*, HWND, const RGNDATA*)
         DkImageRect kDstRect = {(m_uiSwapW - uiDstW) / 2, (m_uiSwapH - uiDstH) / 2, 0, uiDstW, uiDstH, 1};
         DkImageRect kBackRect = {0, 0, 0, kBack.width, kBack.height, 1};
         const bool bScaled = uiDstW != kBack.width || uiDstH != kBack.height;
-        if (m_bGammaIdentity || !PresentGamma(kBack, kDst, kDstRect))
+        TexStorage& kRead = ResolveForRead(kBack);
+        if (m_bGammaIdentity || !PresentGamma(kRead, kDst, kDstRect))
         {
             EnterTransfer();
             DkImageView kSrc;
-            kBack.SubView(0, kSrc);
+            kRead.SubView(0, kSrc);
             DiagBarrier(c);
             dkCmdBufBlitImage(c, &kSrc, &kBackRect, &kDst, &kDstRect,
                               bScaled && kBack.fmt->filter ? DkBlitFlag_FilterLinear : DkBlitFlag_FilterNearest, 0);
@@ -722,6 +761,8 @@ HRESULT DDevice::Present(const RECT*, const RECT*, HWND, const RGNDATA*)
         uiFrameSerial = SubmitMain(false, iSlot, m_hSwapchain);
         g_aStatPresentNs += NowNs() - tPresent;
     }
+    if (m_bBackBufferSingle)
+        SwapBackBufferSamples();  // the next frame's scene is multisampled again
     Limits kLimits = GetConfiguredLimits();
     uint32_t uiDepth = std::min<uint32_t>(std::max<uint32_t>(kLimits.queueDepth ? kLimits.queueDepth : 2, 1), 7);
     m_auiFrameSerials[m_uiPresents % 8] = uiFrameSerial;
@@ -857,7 +898,6 @@ HRESULT DDevice::Reset(D3DPRESENT_PARAMETERS* pParams)
         CurrentDisplaySize(m_kParams.BackBufferWidth, m_kParams.BackBufferHeight);
     if (m_kParams.BackBufferFormat == D3DFMT_UNKNOWN)
         m_kParams.BackBufferFormat = D3DFMT_X8R8G8B8;
-    m_kParams.MultiSampleType = D3DMULTISAMPLE_NONE;
     *pParams = m_kParams;
     ResetState();
     std::string kError;
@@ -969,6 +1009,11 @@ void DDevice::BindRenderTargets()
         n++;
     }
     bool bDepth = m_pDS && m_pDS->m_pStorage->hasImage;
+    if (bDepth && n && m_pDS->m_pStorage->ms != m_apRT[0]->m_pStorage->ms)
+    {
+        VIBLIVION_DK_LOG_ONCE("deko3d: depth surface not bound: its sample count differs from the render target's");
+        bDepth = false;
+    }
     if (bDepth)
     {
         m_pDS->m_pStorage->SubView(m_pDS->m_uiSub, kDepth);
@@ -987,9 +1032,30 @@ void DDevice::BindRenderTargets()
     dkCmdBufBarrier(Main(), DkBarrier_Fragments, DkInvalidateFlags_Image);  // old targets may be sampled
     m_uiGpuEvents |= GPU_EV_BARRIER;
     dkCmdBufBindRenderTargets(Main(), apViews, n, bDepth ? &kDepth : nullptr);
+    BindSamples(Main(), n ? m_apRT[0]->m_pStorage->ms : bDepth ? m_pDS->m_pStorage->ms : DkMsMode_1x);
+    if (m_bDepth1xClear && m_bBackBufferSingle && bDepth && m_pAutoDepth &&
+        m_pDS->m_pStorage == m_pAutoDepth->m_pStorage)
+    {
+        EmitScissor({0, 0, m_pDS->Width(), m_pDS->Height()});
+        dkCmdBufClearDepthStencil(Main(), true, 1.0f, 0xFF, 0);
+        m_bDepth1xClear = false;
+        m_bStateDirty = true;
+    }
     m_bRTDirty = false;
     if (m_pTrace)
         TraceTargets("bind");
+}
+
+void DDevice::BindSamples(DkCmdBuf c, DkMsMode eMode)
+{
+    if (eMode == m_eBoundMs)
+        return;
+    DkMultisampleState k;
+    dkMultisampleStateDefaults(&k);
+    k.mode = eMode;
+    dkMultisampleStateSetLocations(&k, nullptr, 0);
+    dkCmdBufBindMultisampleState(c, &k);
+    m_eBoundMs = eMode;
 }
 
 void DDevice::EmitScissor(const DkScissor& kSc)

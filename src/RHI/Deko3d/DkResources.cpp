@@ -35,7 +35,7 @@ void TexStorage::SubView(uint32_t uiSub, DkImageView& kView) const
     uint32_t uiLevel = uiSub % levels, uiFace = uiSub / levels;
     if (type != D3DRTYPE_VOLUMETEXTURE)
     {
-        kView.type = DkImageType_2D;
+        kView.type = ms ? DkImageType_2DMS : DkImageType_2D;
         kView.layerOffset = (uint16_t)uiFace;
         kView.layerCount = type == D3DRTYPE_CUBETEXTURE ? 1 : 0;
     }
@@ -341,6 +341,7 @@ HRESULT DSurface::GetDesc(D3DSURFACE_DESC* pDesc)
     if (!pDesc)
         return D3DERR_INVALIDCALL;
     m_pStorage->GetDesc(Level(), pDesc);
+    pDesc->MultiSampleType = m_eMultiSample;
     return D3D_OK;
 }
 
@@ -383,7 +384,8 @@ void DDevice::WriteImageDescriptor(TexStorage& s)
 }
 
 HRESULT DDevice::CreateTexStorage(TexStorage& s, D3DRESOURCETYPE eType, UINT uiW, UINT uiH, UINT uiD, UINT uiLevels,
-                                  UINT uiFaces, DWORD dwUsage, D3DFORMAT eFormat, D3DPOOL ePool)
+                                  UINT uiFaces, DWORD dwUsage, D3DFORMAT eFormat, D3DPOOL ePool,
+                                  D3DMULTISAMPLE_TYPE eMS)
 {
     const FormatInfo& f = GetFormatInfo(eFormat);
     if (f.dk == DkImageFormat_None)
@@ -432,6 +434,12 @@ HRESULT DDevice::CreateTexStorage(TexStorage& s, D3DRESOURCETYPE eType, UINT uiW
     kMaker.dimensions[1] = s.height;
     kMaker.dimensions[2] = eType == D3DRTYPE_VOLUMETEXTURE ? s.depth : 0;
     kMaker.mipLevels = s.levels;
+    s.ms = DkMsMode_1x;
+    if (eMS >= D3DMULTISAMPLE_2_SAMPLES)
+    {
+        kMaker.type = DkImageType_2DMS;
+        kMaker.msMode = s.ms = eMS >= D3DMULTISAMPLE_4_SAMPLES ? DkMsMode_4x : DkMsMode_2x;
+    }
     // Plain default-pool surfaces too: ColorFill clears them.
     if ((dwUsage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) ||
         (eType == D3DRTYPE_SURFACE && ePool == D3DPOOL_DEFAULT && f.render))
@@ -442,12 +450,13 @@ HRESULT DDevice::CreateTexStorage(TexStorage& s, D3DRESOURCETYPE eType, UINT uiW
         if (m_bCompress && eType != D3DRTYPE_VOLUMETEXTURE && s.width * s.height >= 128 * 128)
             kMaker.flags |= DkImageFlags_HwCompression;
     }
-    if (f.blit && eType != D3DRTYPE_VOLUMETEXTURE)
+    // Depth too: the 2D engine resolves a multisampled one (StretchDepth).
+    if ((f.blit || f.depth) && eType != D3DRTYPE_VOLUMETEXTURE)
         kMaker.flags |= DkImageFlags_Usage2DEngine;
     if (kMaker.type != DkImageType_3D)
     {
         // deko3d shrinks block height in level offsets only: pick one that fits.
-        const uint32_t uiRows = (s.height + f.blockDim - 1) / f.blockDim;
+        const uint32_t uiRows = ((s.ms == DkMsMode_4x ? s.height * 2 : s.height) + f.blockDim - 1) / f.blockDim;
         const uint32_t uiGobs = (uiRows + uiRows / 2 + 7) / 8;
         uint32_t uiTile = uiGobs >= 16 ? 4 : uiGobs >= 8 ? 3 : uiGobs >= 4 ? 2 : uiGobs >= 2 ? 1 : 0;
         while (uiTile && (8u << (uiTile - 1)) >= uiRows)
@@ -475,13 +484,14 @@ HRESULT DDevice::CreateTexStorage(TexStorage& s, D3DRESOURCETYPE eType, UINT uiW
     return D3D_OK;
 }
 
-HRESULT DDevice::CreateStandaloneSurface(UINT w, UINT h, D3DFORMAT fmt, D3DPOOL pool, DWORD usage, Surface** pp)
+HRESULT DDevice::CreateStandaloneSurface(UINT w, UINT h, D3DFORMAT fmt, D3DPOOL pool, DWORD usage, Surface** pp,
+                                         D3DMULTISAMPLE_TYPE ms)
 {
     if (!pp)
         return D3DERR_INVALIDCALL;
     *pp = 0;
     TexStorage* s = new TexStorage();
-    HRESULT hr = CreateTexStorage(*s, D3DRTYPE_SURFACE, w, h, 1, 1, 1, usage, fmt, pool);
+    HRESULT hr = CreateTexStorage(*s, D3DRTYPE_SURFACE, w, h, 1, 1, 1, usage, fmt, pool, ms);
     if (FAILED(hr))
     {
         s->Destroy();
@@ -490,6 +500,7 @@ HRESULT DDevice::CreateStandaloneSurface(UINT w, UINT h, D3DFORMAT fmt, D3DPOOL 
     }
     DSurface* p = new DSurface(s, 0, 0);
     p->m_bOwnsStorage = true;
+    p->m_eMultiSample = ms;
     s->owner = p;
     s->surfaces[0] = p;
     *pp = p;
@@ -655,10 +666,11 @@ void DDevice::ReadbackSub(TexStorage& s, uint32_t uiSub, uint8_t* pDst, uint32_t
         if (m_uiUploadSerial)
             SubmitUploadLocked();
     }
+    TexStorage& kRead = ResolveForRead(s);
     EnterTransfer();
     FullBarrier(Main(), 0);
     DkImageView kView;
-    s.SubView(uiSub, kView);
+    kRead.SubView(uiSub, kView);
     DkImageRect kRect = {0, 0, 0, w, s.LevelHeight(uiLevel), uiSlices};
     DkCopyBuf kDst = {k.gpu, uiDkPitch, uiDkPitch * uiRows};
     DiagBarrier(Main());
@@ -669,6 +681,23 @@ void DDevice::ReadbackSub(TexStorage& s, uint32_t uiSub, uint8_t* pDst, uint32_t
         for (uint32_t y = 0; y < uiRows; y++)
             ConvertRowBack(f, k.cpu + ((size_t)z * uiRows + y) * uiDkPitch, pDst + ((size_t)z * uiRows + y) * uiPitch,
                            w);
+}
+
+TexStorage& DDevice::ResolveForRead(TexStorage& s)
+{
+    if (!s.ms || s.fmt->depth)
+        return s;
+    TexStorage& r = *m_pBackBuffer1x->m_pStorage;
+    EnterTransfer();
+    DkImageView kSrc, kDst;
+    s.SubView(0, kSrc);
+    r.SubView(0, kDst);
+    DiagBarrier(Main());
+    dkCmdBufResolveImage(Main(), &kSrc, &kDst);
+    FullBarrier(Main(), 0);  // the caller reads it
+    s.Touch(m_kMain.serial);
+    r.Touch(m_kMain.serial);
+    return r;
 }
 
 void DDevice::GenerateMips(TexStorage& s)
@@ -811,7 +840,10 @@ HRESULT DDevice::StretchDepth(DSurface* s, DSurface* d)
     d->m_pStorage->SubView(0, kDst);
     DkImageRect kRect = {0, 0, 0, s->Width(), s->Height(), 1};
     DiagBarrier(Main());
-    dkCmdBufCopyImage(Main(), &kSrc, &kRect, &kDst, &kRect, 0);
+    if (s->m_pStorage->ms)  // one sample of each pixel
+        dkCmdBufBlitImage(Main(), &kSrc, &kRect, &kDst, &kRect, DkBlitFlag_FilterNearest, 0);
+    else
+        dkCmdBufCopyImage(Main(), &kSrc, &kRect, &kDst, &kRect, 0);
     ZcullInvalidateNext();
     return D3D_OK;
 }
@@ -879,6 +911,8 @@ HRESULT DDevice::StretchRect(Surface* pSrc, const RECT* pSrcRect, Surface* pDst,
         TraceSurfaces("S", s, sr, d, dr, (DWORD)Filter);
     if (sr.right <= sr.left || sr.bottom <= sr.top || dr.right <= dr.left || dr.bottom <= dr.top)
         return D3DERR_INVALIDCALL;
+    if (ds.ms)
+        return D3DERR_INVALIDCALL;  // D3D9 only resolves into single-sample surfaces
     if (ss.fmt->depth || ds.fmt->depth)
     {
         ss.Touch(m_kMain.serial);
@@ -894,6 +928,27 @@ HRESULT DDevice::StretchRect(Surface* pSrc, const RECT* pSrcRect, Surface* pDst,
     DkImageRect kDstRect = {
         (uint32_t)dr.left, (uint32_t)dr.top, 0, (uint32_t)(dr.right - dr.left), (uint32_t)(dr.bottom - dr.top), 1};
     bool bSameSize = kSrcRect.width == kDstRect.width && kSrcRect.height == kDstRect.height;
+    if (ss.ms && ds.fmt->blit)
+    {
+        // The 2D engine filters each pixel's samples: a resolve.
+        DiagBarrier(Main());
+        dkCmdBufBlitImage(Main(), &kSrc, &kSrcRect, &kDst, &kDstRect, DkBlitFlag_FilterLinear, 0);
+        ss.Touch(m_kMain.serial);
+        ds.Touch(m_kMain.serial);
+        // The scene left the back buffer, whole or scaled in its top-left corner: the rest of the frame draws
+        // single-sample, starting from the resolve.
+        if (bSameSize && !sr.left && !sr.top && !dr.left && !dr.top && kDstRect.width == d->Width() &&
+            kDstRect.height == d->Height())
+        {
+            TexStorage& kOne = *m_pBackBuffer1x->m_pStorage;
+            kOne.SubView(0, kDst);
+            dkCmdBufBlitImage(Main(), &kSrc, &kSrcRect, &kDst, &kSrcRect, DkBlitFlag_FilterLinear, 0);
+            kOne.Touch(m_kMain.serial);
+            SwapBackBufferSamples();
+            m_bDepth1xClear = true;
+        }
+        return D3D_OK;
+    }
     const TexStorage* pFrom = &ss;
     if (&ss == &ds && s->m_uiSub == d->m_uiSub)
     {
@@ -996,7 +1051,7 @@ bool DDevice::FsrPasses(DSurface* s, DSurface* d, float fSharpness, bool bFast)
 {
     TexStorage& ss = *s->m_pStorage;
     TexStorage& ds = *d->m_pStorage;
-    if (!ss.hasImage || !ss.imageId || ss.type == D3DRTYPE_CUBETEXTURE || ss.type == D3DRTYPE_VOLUMETEXTURE ||
+    if (!ss.hasImage || !ss.imageId || ss.ms || ss.type == D3DRTYPE_CUBETEXTURE || ss.type == D3DRTYPE_VOLUMETEXTURE ||
         s->m_uiSub || !ds.hasImage || !ds.renderable || &ss == &ds || !FsrInit())
         return false;
     bool bTwo = !bFast || !m_apFsrShader[3];
@@ -1067,6 +1122,7 @@ bool DDevice::FsrPasses(DSurface* s, DSurface* d, float fSharpness, bool bFast)
         kDst.SubView(uiSub, kView);
         const DkImageView* pView = &kView;
         dkCmdBufBindRenderTargets(c, &pView, 1, nullptr);
+        BindSamples(c, kDst.ms);
         DkViewport kVp = {0.0f, 0.0f, (float)uiW, (float)uiH, 0.0f, 1.0f};
         dkCmdBufSetViewports(c, 0, &kVp, 1);
         DkScissor kSc = {0, 0, uiW, uiH};
@@ -1136,6 +1192,7 @@ bool DDevice::PresentGamma(TexStorage& kBack, const DkImageView& kDst, const DkI
     dkCmdBufBarrier(c, DkBarrier_Fragments, DkInvalidateFlags_Image);
     const DkImageView* pView = &kDst;
     dkCmdBufBindRenderTargets(c, &pView, 1, nullptr);
+    BindSamples(c, DkMsMode_1x);
     DkRasterizerState kRaster;
     dkRasterizerStateDefaults(&kRaster);
     kRaster.cullMode = DkFace_None;
@@ -1209,6 +1266,7 @@ bool DDevice::ShaderBlit(TexStorage& ss, const DkImageRect& kSrcRect, const DkIm
     dkCmdBufBarrier(c, DkBarrier_Fragments, DkInvalidateFlags_Image);
     const DkImageView* pView = &kDst;
     dkCmdBufBindRenderTargets(c, &pView, 1, nullptr);
+    BindSamples(c, DkMsMode_1x);
     DkRasterizerState kRaster;
     dkRasterizerStateDefaults(&kRaster);
     kRaster.cullMode = DkFace_None;

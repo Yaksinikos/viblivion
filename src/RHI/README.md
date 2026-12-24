@@ -261,6 +261,10 @@ place of the Vulkan backend, taking from `Vulkan/` only the backend-neutral shad
 - Present: the back buffer is blitted with aspect kept (black bars) onto a 1920x1080 (docked) or 1280x720
   (handheld) swapchain, recreated when the dock state changes. A gamma ramp other than identity is drawn through
   instead (FSR's vertex shader and a ramp pixel shader, `GammaPixelGlsl`).
+- Multisampling: 2x and 4x, for the back buffer and its depth only (the game multisamples nothing else). Each has a
+  single-sample twin, as in the Vulkan backend: a StretchRect out of the back buffer is a filtered 2D-engine blit
+  (the resolve), and once the scene has left it the twins take its place until Present. A multisampled depth
+  copies one sample of each pixel.
 - Emulators: Ryujinx takes at most 2 KB per inline constant update, so pushes are split into 2 KB pieces. Eden
   ignores `DkVtxAttribState.isBgra`: D3DCOLOR vertex colours show red and blue swapped there, not on hardware.
 - FSR: with `iFSRQuality=1`, `FsrUpscale` runs the Vulkan backend's EASU and RCAS passes (`VkFsrGlsl.h`, in the
@@ -293,8 +297,8 @@ place of the Vulkan backend, taking from `Vulkan/` only the backend-neutral shad
     `VIBLIVION_DK_MAXLOD=<n>` caps every game sampler's LOD.
   - `VIBLIVION_DK_SCHED=2` rewrites loaded shader code to run fully serial (6-cycle stalls, every barrier waited).
   - `sdmc:/switch/oblivion/dkdiag.txt` (`NAME=value` lines) sets any of these that argv did not, for emulators.
-- Not done: multisampling (reported unsupported), sRGB and vertex texture queries, A2R10G10B10 and A4R4G4B4 render
-  targets.
+- Not done: multisampled render targets other than the back buffer, sRGB and vertex texture queries, A2R10G10B10 and
+  A4R4G4B4 render targets.
 
 ## No DirectX SDK
 

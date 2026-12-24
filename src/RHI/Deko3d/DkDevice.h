@@ -54,6 +54,7 @@ struct TexStorage
     uint32_t width = 1, height = 1, depth = 1, levels = 1, faces = 1;
     bool hasImage = false;
     bool renderable = false;
+    DkMsMode ms = DkMsMode_1x;
     DkImage image;
     MemAlloc mem;
     uint32_t imageId = 0;
@@ -171,6 +172,7 @@ public:
     BaseTexture* m_pContainer;
     std::atomic<LONG> m_aRef{1};
     bool m_bOwnsStorage = false;
+    D3DMULTISAMPLE_TYPE m_eMultiSample = D3DMULTISAMPLE_NONE;
 };
 
 // Written in place; DISCARD renames while the GPU reads.
@@ -500,8 +502,10 @@ public:
 
     // ---- resources (DkResources.cpp) ----
     HRESULT CreateTexStorage(TexStorage& s, D3DRESOURCETYPE eType, UINT uiW, UINT uiH, UINT uiD, UINT uiLevels,
-                             UINT uiFaces, DWORD dwUsage, D3DFORMAT eFormat, D3DPOOL ePool);
-    HRESULT CreateStandaloneSurface(UINT w, UINT h, D3DFORMAT fmt, D3DPOOL pool, DWORD usage, Surface** pp);
+                             UINT uiFaces, DWORD dwUsage, D3DFORMAT eFormat, D3DPOOL ePool,
+                             D3DMULTISAMPLE_TYPE eMS = D3DMULTISAMPLE_NONE);
+    HRESULT CreateStandaloneSurface(UINT w, UINT h, D3DFORMAT fmt, D3DPOOL pool, DWORD usage, Surface** pp,
+                                    D3DMULTISAMPLE_TYPE ms = D3DMULTISAMPLE_NONE);
     struct UploadPart
     {
         uint32_t sub;
@@ -511,6 +515,8 @@ public:
     };
     void UploadSubs(TexStorage& s, const UploadPart* pParts, uint32_t uiCount, bool bInline);
     void ReadbackSub(TexStorage& s, uint32_t uiSub, uint8_t* pDst, uint32_t uiPitch);
+    // The back buffer's single-sample twin, resolved, when it is multisampled.
+    TexStorage& ResolveForRead(TexStorage& s);
     void GenerateMips(TexStorage& s);
     void UploadBufferRange(DBuffer& b, uint32_t uiOffset, const void* pData, uint32_t uiSize);
     uint32_t AllocImageId();
@@ -529,6 +535,7 @@ public:
     uint32_t GetSamplerId(uint32_t uiStage);
     bool PrepareDraw(D3DPRIMITIVETYPE eType);
     void BindRenderTargets();
+    void BindSamples(DkCmdBuf c, DkMsMode eMode);
     void EmitScissor(const DkScissor& kSc);
     void DoDraw(D3DPRIMITIVETYPE eType, uint32_t uiCount, uint32_t uiFirst, int32_t iBaseVertex, bool bIndexed,
                 DkGpuAddr uiUPAddr, uint32_t uiUPSize, UINT uiUPStride);
@@ -653,6 +660,13 @@ public:
 
     DSurface* m_pBackBuffer = nullptr;
     DSurface* m_pAutoDepth = nullptr;
+    // Multisampled back buffer: once the scene is resolved out of it, the rest of the frame (image space, HUD) draws
+    // into these single-sample images, swapped into the back buffer's storage until Present.
+    DSurface* m_pBackBuffer1x = nullptr;
+    DSurface* m_pAutoDepth1x = nullptr;
+    bool m_bBackBufferSingle = false;
+    bool m_bDepth1xClear = false;  // the single-sample depth starts the frame cleared
+    void SwapBackBufferSamples();
 
     // ---- D3D9 state ----
     DWORD m_adwRS[256];
@@ -815,6 +829,7 @@ public:
     float m_afLastBias[2] = {}, m_afLastBlendConst[4] = {}, m_fLastAlphaRef = -1.0f;
     DkViewport m_kLastViewport = {};
     DkScissor m_kLastScissor = {};
+    DkMsMode m_eBoundMs = DkMsMode_1x;  // kept by the queue across lists
     bool m_bLastNoDstAlpha = false;
 
     const FFShader* m_pFFVS = nullptr;
