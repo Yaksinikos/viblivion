@@ -329,8 +329,15 @@ bool Archive::CheckInvalidateFile(BSFileEntry* apFile, const char* apFileName)
                 apFile->iOffset &= 0x80000000;
                 return true;
             }
+#ifdef VIBLIVION
+            // A lookup by hash alone (apFileName = 0, from the plugin loads) checks nothing, so it must not mark
+            // the entry checked: the later lookup that knows the name is the one that can lose a mod folder file.
+            apFile->SetCheckedFileFlag(true);
+        }
+#else
         }
         apFile->SetCheckedFileFlag(true);
+#endif
     }
     return false;
 }
