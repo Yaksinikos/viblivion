@@ -53,14 +53,21 @@ namespace
     std::string* g_pDataRoot;   // resolved Data folder; set once at startup
     std::string* g_pDataRootAbs;   // the same folder with the working directory in front; see IndexDataFolder
 
+    // Whether a resolved path is this root folder or a folder below it, ignoring case: Resolve keeps a name as
+    // given once a folder is missing, so one folder reaches the callers in more than one spelling.
+    static bool AtOrBelow(const std::string& akPath, const std::string& arRoot)
+    {
+        return akPath.size() >= arRoot.size() && !strncasecmp(akPath.c_str(), arRoot.c_str(), arRoot.size()) &&
+               (akPath.size() == arRoot.size() || akPath[arRoot.size()] == '/');
+    }
+
     // Data is read-only while the game runs (writes through this layer update the cache): a folder listed once is
-    // never re-listed, so misses cost no stat.
+    // never re-listed, so misses cost no stat. The absolute root counts too, see IndexDataFolder.
     bool UnderData(const std::string& akDir)
     {
         if (!g_pDataRoot)
             return false;
-        const std::string& r = *g_pDataRoot;
-        return akDir.size() >= r.size() && !akDir.compare(0, r.size(), r) && (akDir.size() == r.size() || akDir[r.size()] == '/');
+        return AtOrBelow(akDir, *g_pDataRoot) || (g_pDataRootAbs && AtOrBelow(akDir, *g_pDataRootAbs));
     }
 
     // Mod layers: one folder per mod, read through the Data folder they override (SetModList). The list is in
@@ -72,8 +79,7 @@ namespace
     bool UnderLayer(const std::string& akDir)
     {
         for (const std::string& r : g_kModLayers)
-            if (akDir.size() >= r.size() && !strncasecmp(akDir.c_str(), r.c_str(), r.size()) &&
-                (akDir.size() == r.size() || akDir[r.size()] == '/'))
+            if (AtOrBelow(akDir, r))
                 return true;
         return false;
     }
@@ -81,8 +87,7 @@ namespace
     // The part of a resolved path below one Data root, or null when it is not below it.
     static const char* BelowRoot(const std::string& akPath, const std::string& arRoot)
     {
-        if (akPath.size() <= arRoot.size() + 1 || strncasecmp(akPath.c_str(), arRoot.c_str(), arRoot.size()) ||
-            akPath[arRoot.size()] != '/')
+        if (akPath.size() <= arRoot.size() + 1 || !AtOrBelow(akPath, arRoot))
             return 0;
         return akPath.c_str() + arRoot.size() + 1;
     }
