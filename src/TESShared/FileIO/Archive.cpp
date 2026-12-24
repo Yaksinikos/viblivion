@@ -2082,6 +2082,21 @@ UInt32 Archive::FindNewerAndInvalidate()
     return inumInvalidated;
 }
 
+#ifdef VIBLIVION
+// Whether a name in the walk below comes from a mod folder. Such a file replaces the archive's copy whatever its
+// time stamp: the listing the walk runs on already hides the game's own copy of a name a mod supplies.
+static bool FileInModLayer(const char* apBasePath, const char* apPath, const char* apName)
+{
+    if (!port::HasModLayers())
+        return false;
+    char preload[260];
+    strcpy(preload, apBasePath);
+    strcat(preload, apPath);
+    strcat(preload, apName);
+    return port::IsModLayerFile(preload);
+}
+#endif
+
 // Name & args & locals src: OR PDB.
 // FUNCTION PC1.2.1 0x0042D2A0 XB1.2.1 0x82144890 PC1.2 0x0042D040 PC1.1 0x0042BB20 PC1.0 0x0042BB90 XB1.0 ?.
 UInt32 Archive::InvalidateOlderFilesByPath(const char* apBasePath,
@@ -2125,7 +2140,12 @@ UInt32 Archive::InvalidateOlderFilesByPath(const char* apBasePath,
                 ppath, apArchiveTime);
         }
         else if (bdirectoryFound &&
+#ifdef VIBLIVION
+            (FileInModLayer(apBasePath, apPath, findData.cFileName) ||
+                CompareFileTime(&findData.ftLastWriteTime, apArchiveTime) > 0))
+#else
             CompareFileTime(&findData.ftLastWriteTime, apArchiveTime) > 0)
+#endif
         {
             BSHash filenameHash(findData.cFileName, BSHash::HASH_FILENAME);
             if (InvalidateFile(idirectoryIndex, filenameHash, 0))
