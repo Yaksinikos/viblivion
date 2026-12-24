@@ -74,6 +74,7 @@ namespace
     // config order, so index 0 is the lowest priority and the last entry wins.
     std::vector<std::string> g_kModLayers;
     std::unordered_map<std::string, std::string>* g_pLayerHits;   // resolved path -> layer file, empty for none
+    const size_t kMaxLayerHits = 200000;   // the game's loose-file cache is the same order: answers stop being kept
 
     // A folder below a mod layer; the layers hold no writes and are listed as little as Data is (UnderData).
     bool UnderLayer(const std::string& akDir)
@@ -328,7 +329,9 @@ namespace
     // name; a caller that already resolved the path asks once, the resolver and the layer test alike.
     std::string LayerHit(const std::string& akPath)
     {
-        if (UnderLayer(akPath))
+        // Only a name below Data can stand in for a layer file; remembering the others would grow with every save,
+        // log and config name the game opens.
+        if (UnderLayer(akPath) || !DataRemainder(akPath))
             return std::string();
         const std::string kKey = LowerKey(akPath);  // normalize case to avoid duplicate cache misses/scans
         {
@@ -344,7 +347,8 @@ namespace
         std::unique_lock<std::shared_timed_mutex> l(g_kCacheLock);
         if (!g_pLayerHits)
             g_pLayerHits = new std::unordered_map<std::string, std::string>;
-        (*g_pLayerHits)[kKey] = kHit;
+        if (g_pLayerHits->size() < kMaxLayerHits)
+            g_pLayerHits->insert(std::make_pair(kKey, kHit));  // the first answer wins, no key is rewritten
         return kHit;
     }
 
