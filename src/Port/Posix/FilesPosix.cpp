@@ -219,7 +219,8 @@ namespace
     }
 
     // A leading volume label as paths written on that device carry it ("C:", "sdmc:"): a letter, up to seven more
-    // alphanumerics, then a colon, the form both Windows and Switch use. Its length, or 0 when the name has none.
+    // alphanumerics, then a colon that ends the label - a separator or the end of the name follows it. The length of
+    // such a label, or 0 when the name has none, which is what a mod folder named "DLC: Knights" must keep.
     static size_t LabelLength(const char* apPath)
     {
         if (!apPath || !isalpha((unsigned char)apPath[0]))
@@ -227,7 +228,10 @@ namespace
         size_t i = 1;
         while (i < 8 && apPath[i] && isalnum((unsigned char)apPath[i]))
             i++;
-        return apPath[i] == ':' ? i + 1 : 0;
+        if (apPath[i] != ':')
+            return 0;
+        const char cNext = apPath[i + 1];
+        return cNext == 0 || cNext == '/' || cNext == '\\' ? i + 1 : 0;
     }
 
     // The name with every folder and file spelled as the disk spells it. abFound, when given, says the whole name was
