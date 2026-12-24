@@ -111,6 +111,12 @@ public:
     static BSSimpleList<const char*>* BuildSingleFileList(const char*, const char*, BSSimpleList<const char*>*);
 };
 
+#ifdef VIBLIVION
+// Whether a name lies loose under Data, from the list built on the first ask: zero when it does not, nonzero when it
+// does, -1 when the list does not cover it and the file system has to be asked. Defined in FileFinder.cpp.
+int LooseFileExists(const char* apPath);
+#endif
+
 bool BSArchiveFileFinder_GetFileTime(const char* path, FILETIME* fileTime, UInt32 typeMask);
 
 #endif

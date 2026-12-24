@@ -37,6 +37,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "TESShared/FileIO/Archive.h"
+#include "TESShared/FileIO/FileFinder.h"
 #include "TESShared/RegionSystem/TESRegion.h"
 #include "TESShared/Settings/Setting.h"
 #include "TESShared/TESModel.h"
@@ -286,10 +287,6 @@ ArchiveFile* Archive::GetFileByFileEntry(BSFileEntry* apFileEntry, UInt32 aiBuff
     DecrementOpenFileCount();
     return result;
 }
-
-#ifdef VIBLIVION
-int LooseFileExists(const char* apPath);  // FileFinder.cpp
-#endif
 
 // Name & args & locals src: OR PDB.
 // FUNCTION PC1.2.1 0x0042C1D0 XB1.2.1 0x82144CB8 PC1.2 0x0042BF70 PC1.1 0x0042A690 PC1.0 0x0042A7E0 XB1.0 ?.
