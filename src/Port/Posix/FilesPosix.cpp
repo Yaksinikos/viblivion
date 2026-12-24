@@ -357,6 +357,8 @@ namespace port
         return p;
     }
 
+    bool HasModLayers() { return !g_kModLayers.empty(); }
+
     bool IsModLayerFile(const char* apPath)
     {
         if (!apPath || g_kModLayers.empty())

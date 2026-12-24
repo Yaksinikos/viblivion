@@ -295,7 +295,13 @@ int LooseFileExists(const char* apPath);  // FileFinder.cpp
 // FUNCTION PC1.2.1 0x0042C1D0 XB1.2.1 0x82144CB8 PC1.2 0x0042BF70 PC1.1 0x0042A690 PC1.0 0x0042A7E0 XB1.0 ?.
 bool Archive::CheckInvalidateFile(BSFileEntry* apFile, const char* apFileName)
 {
+#ifdef VIBLIVION
+    // Mod folders override the archives whatever bInvalidateOlderFiles says, so the check has to run when the game
+    // has layers even if loose file time stamps are switched off. Without layers the retail rule stands.
+    if ((ArchiveManager::bInvalidateOlderFiles.uValue.b || port::HasModLayers()) && !apFile->GetCheckedFileFlag())
+#else
     if (ArchiveManager::bInvalidateOlderFiles.uValue.b && !apFile->GetCheckedFileFlag())
+#endif
     {
         if (apFileName)
         {

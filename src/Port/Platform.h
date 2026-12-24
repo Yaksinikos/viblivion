@@ -27,12 +27,16 @@ namespace port
 #ifdef _WIN32
     inline void SetModList(const char*) {}
     inline bool IsModLayerFile(const char*) { return false; }
+    inline bool HasModLayers() { return false; }
 #else
     // Reads the [Mods] Mod= lines of an INI file, each naming one mod folder: the last one overrides the
     // earlier ones and all of them, and loose Data files, override the archive files. Call after the INI is read.
     void SetModList(const char* apIniPath);
     // Whether a file the game asks for exists in one of those folders.
     bool IsModLayerFile(const char* apPath);
+    // Whether any folder is listed at all. The places that skip loose-file lookup when bInvalidateOlderFiles is off
+    // ask this first: a listed folder overrides the archives whatever that INI value says.
+    bool HasModLayers();
 #endif
 #endif
 

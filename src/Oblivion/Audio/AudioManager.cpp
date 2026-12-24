@@ -258,8 +258,15 @@ bool AudioManager::PickRandomFilename(char* apPath)
     char acPattern[260];
     strcpy(acPattern, apPath);
     strcat(acPattern, "*.wav");
+#ifdef VIBLIVION
+    // With mod folders the loose and layered listing has to be built whatever bInvalidateOlderFiles says, so that a
+    // listed folder's sound can be picked. Without layers the retail early return stands.
+    if (!ArchiveManager::bInvalidateOlderFiles.uValue.b && !port::HasModLayers())
+        return ArchiveManager::GetRandomFileNameForDirectory(acPattern, apPath, ARCHIVE_TYPE_SOUNDS);
+#else
     if (!ArchiveManager::bInvalidateOlderFiles.uValue.b)
         return ArchiveManager::GetRandomFileNameForDirectory(acPattern, apPath, ARCHIVE_TYPE_SOUNDS);
+#endif
 #ifdef VIBLIVION
     // The list as first built this session: each build opened the loose directory on the SD (6-9 ms on Switch).
     if (FpsUnlock::bOptSndPf)

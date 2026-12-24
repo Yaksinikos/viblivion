@@ -352,7 +352,12 @@ BSSimpleList<const char*>* FileFinder::BuildSingleFileList(const char* apSearchN
     if (!apFileList)
         pList = new BSSimpleList<const char*>;
     bool bFound = false;
+#ifdef VIBLIVION
+    // Listed folders are searched even with bInvalidateOlderFiles off, where the game has layers.
+    if (ArchiveManager::bInvalidateOlderFiles.uValue.b || port::HasModLayers())
+#else
     if (ArchiveManager::bInvalidateOlderFiles.uValue.b)
+#endif
     {
         WIN32_FIND_DATAA kData;
 #ifdef VIBLIVION
@@ -475,7 +480,12 @@ BSSimpleList<const char*>* FileFinder::BuildFileList(const char* apSearchName, c
     BSSimpleList<const char*>* plist = apFileList;
     if (!apFileList)
         plist = new BSSimpleList<const char*>;
+#ifdef VIBLIVION
+    // Listed folders are listed even with bInvalidateOlderFiles off, where the game has layers.
+    if (ArchiveManager::bInvalidateOlderFiles.uValue.b || port::HasModLayers())
+#else
     if (ArchiveManager::bInvalidateOlderFiles.uValue.b)
+#endif
     {
         WIN32_FIND_DATAA fileData;
 #ifdef VIBLIVION
