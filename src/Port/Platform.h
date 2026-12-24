@@ -15,12 +15,24 @@ namespace port
     inline void PumpLoadWindowEvents() {}
 #endif
 
-#ifndef _WIN32
+#ifdef VIBLIVION
+    // The mod folder overlay, gated as its call sites are. FilesPosix.cpp lists the folders on POSIX; Windows has no
+    // overlay listing yet (#147), so its inline bodies answer "no layers" and reads keep the plain path, which is the
+    // same answer the game code's retail #else branch gives.
+#ifdef _WIN32
+    inline void SetModList(const char*) {}
+    inline bool IsModLayerFile(const char*) { return false; }
+#else
     // Reads the [Mods] Mod= lines of an INI file, each naming one mod folder: the last one overrides the
     // earlier ones and all of them, and loose Data files, override the archive files. Call after the INI is read.
     void SetModList(const char* apIniPath);
     // Whether a file the game asks for exists in one of those folders.
     bool IsModLayerFile(const char* apPath);
+#endif
+#endif
+
+#ifndef _WIN32
+    // POSIX only for now: nothing outside FilesPosix.cpp calls these list helpers yet.
     // Where the mods tree holds a file the layers did not answer with: the mod folder that holds it, or an empty name
     // when it lies loose under the mods root. A start-up report about a list the game cannot use; it reads nothing.
     bool FindModFileOutsideLayers(const char* apName, char* acFolder, UInt32 auiSize);
