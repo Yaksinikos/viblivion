@@ -317,29 +317,42 @@ namespace
         return k;
     }
 
-    // Read path with the mod layers in front of the Data folder: the file a layer has, else the resolved path.
-    std::string ResolveRead(const char* apPath)
+    // The layer file that stands in for a resolved Data path, empty when no layer has it. Cached by the lowercased
+    // name; a caller that already resolved the path asks once, the resolver and the layer test alike.
+    std::string LayerHit(const std::string& akPath)
     {
-        std::string kPath = Resolve(apPath);
-        if (g_kModLayers.empty() || UnderLayer(kPath))
-            return kPath;
-        const std::string kKey = LowerKey(kPath);  // normalize case to avoid duplicate cache misses/scans
+        if (UnderLayer(akPath))
+            return std::string();
+        const std::string kKey = LowerKey(akPath);  // normalize case to avoid duplicate cache misses/scans
         {
             std::shared_lock<std::shared_timed_mutex> l(g_kCacheLock);
             if (g_pLayerHits)
             {
                 auto it = g_pLayerHits->find(kKey);
                 if (it != g_pLayerHits->end())
-                    return it->second.empty() ? kPath : it->second;
+                    return it->second;
             }
         }
-        std::string kHit = LayerPath(kPath, false);
+        std::string kHit = LayerPath(akPath, false);
         std::unique_lock<std::shared_timed_mutex> l(g_kCacheLock);
         if (!g_pLayerHits)
             g_pLayerHits = new std::unordered_map<std::string, std::string>;
         (*g_pLayerHits)[kKey] = kHit;
-        return kHit.empty() ? kPath : kHit;
+        return kHit;
     }
+
+    // The resolved path a read should use: the layer file when one holds the name, else the path itself. Callers
+    // hand a path Resolve() answered, so the layers are consulted without resolving the name a second time.
+    std::string ReadFrom(const std::string& akPath)
+    {
+        if (g_kModLayers.empty())
+            return akPath;
+        std::string kHit = LayerHit(akPath);
+        return kHit.empty() ? akPath : kHit;
+    }
+
+    // Read path with the mod layers in front of the Data folder: the file a layer has, else the resolved path.
+    std::string ResolveRead(const char* apPath) { return ReadFrom(Resolve(apPath)); }
 }
 
 namespace port
@@ -389,10 +402,8 @@ namespace port
     {
         if (!apPath || g_kModLayers.empty())
             return false;
-        // Use the same cached read-resolution as file opens to avoid per-call layer stat scans (hot on Switch SD).
-        std::string kResolved = Resolve(apPath);
-        std::string kRead = ResolveRead(apPath);
-        return !kRead.empty() && kRead != kResolved;
+        // The same cached answer a file open uses, so a lookup that goes on to open the file resolves the name once.
+        return !LayerHit(Resolve(apPath)).empty();
     }
 
     FILE* OpenReadFile(const char* apPath, const char* apMode) { return OpenFile(apPath, apMode); }
@@ -1479,7 +1490,7 @@ namespace
     {
         if (!g_pInis)
             g_pInis = new std::unordered_map<std::string, IniFile>;
-        const std::string kFrom = abReadLayers ? ResolveRead(akPath.c_str()) : akPath;
+        const std::string kFrom = abReadLayers ? ReadFrom(akPath) : akPath;
         struct stat s;
         bool bExists = !stat(kFrom.c_str(), &s);
         auto it = g_pInis->find(akPath);
