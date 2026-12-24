@@ -4,6 +4,11 @@
 #define PORT_PLATFORM_H
 
 #include "Types.h"
+#include <stdio.h>      // FILE: the read helpers below return it
+#include <sys/stat.h>   // struct _stat: without the platform's own, the declarations below declare a port::_stat
+#ifdef _WIN32
+#include <io.h>         // _access for the same helpers
+#endif
 
 namespace port
 {
@@ -45,9 +50,17 @@ namespace port
 
 #ifdef VIBLIVION
     // Read-only file operations that use the mod overlay on every build. Writes keep the plain path.
+    // Where there is no overlay to redirect a read to (Windows until #147) these are the plain calls the game code's
+    // retail #else branch makes, so reads are unchanged.
+#ifdef _WIN32
+    inline FILE* OpenReadFile(const char* apPath, const char* apMode) { return fopen(apPath, apMode); }
+    inline int AccessReadFile(const char* apPath, int aiMode) { return _access(apPath, aiMode); }
+    inline int StatReadFile(const char* apPath, struct _stat* apStat) { return _stat(apPath, apStat); }
+#else
     FILE* OpenReadFile(const char* apPath, const char* apMode);
     int AccessReadFile(const char* apPath, int aiMode);
     int StatReadFile(const char* apPath, struct _stat* apStat);
+#endif
 #endif
 }
 
