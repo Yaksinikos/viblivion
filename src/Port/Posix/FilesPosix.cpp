@@ -1832,10 +1832,13 @@ void SetModList(const char* apIniPath)
         // Bare name (no separator) is a folder below the mods root. Absolute paths (/, X:\, \\, sdmc:/) are
         // used as-is. Relative paths containing separators are treated as mod-root-relative (portable modlists).
         std::string kDir = kName;
-        const bool bAbs = (!kDir.empty() && (kDir[0] == '/' || kDir[0] == '\\')) ||
-                          (kDir.size() > 1 && kDir[1] == ':') ||
-                          (kDir.size() > 6 && (!strncasecmp(kDir.c_str(), "sdmc:/", 6)));
-        const bool bHasSep = strpbrk(kDir.c_str(), "/\\") != 0;
+        // The list is written on any platform, so decide after the separators are the ones Resolve uses: an entry
+        // spelled "sdmc:\Data\mods\foo" is as absolute as "sdmc:/Data/mods/foo", and Resolve would drop its label.
+        for (char& c : kDir)
+            if (c == '\\')
+                c = '/';
+        const bool bAbs = (!kDir.empty() && kDir[0] == '/') || LabelLength(kDir) != 0;
+        const bool bHasSep = kDir.find('/') != std::string::npos;
         if (!bAbs)
         {
             // "~" expands to home for convenience.
