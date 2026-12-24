@@ -219,14 +219,14 @@ namespace
 
     // A leading volume label as paths written on that device carry it ("C:", "sdmc:"): a letter, up to seven more
     // alphanumerics, then a colon, the form both Windows and Switch use. Its length, or 0 when the name has none.
-    static size_t LabelLength(const std::string& akPath)
+    static size_t LabelLength(const char* apPath)
     {
-        if (akPath.empty() || !isalpha((unsigned char)akPath[0]))
+        if (!apPath || !isalpha((unsigned char)apPath[0]))
             return 0;
         size_t i = 1;
-        while (i < 8 && i < akPath.size() && isalnum((unsigned char)akPath[i]))
+        while (i < 8 && apPath[i] && isalnum((unsigned char)apPath[i]))
             i++;
-        return i < akPath.size() && akPath[i] == ':' ? i + 1 : 0;
+        return apPath[i] == ':' ? i + 1 : 0;
     }
 
     std::string Resolve(const char* apPath)
@@ -238,7 +238,7 @@ namespace
         // Volume labels only reach here from data written on that device; drop the label, keep the rest. Switch
         // names its root "sdmc:", so a single letter would leave the label as a folder of its own, and a path that
         // starts with one is no longer matched against the Data folder or found by its real casing.
-        size_t uiLabel = LabelLength(kIn);
+        size_t uiLabel = LabelLength(kIn.c_str());
         if (uiLabel)
             kIn.erase(0, uiLabel);
         std::string kOut;
@@ -378,6 +378,12 @@ namespace port
     }
 
     bool HasModLayers() { return !g_kModLayers.empty(); }
+
+    // The rules Resolve reads a name by: a rooted path, a UNC pair, or a volume label ("C:", "sdmc:").
+    bool IsAbsolutePath(const char* apPath)
+    {
+        return apPath && (apPath[0] == '/' || (apPath[0] == '\\' && apPath[1] == '\\') || LabelLength(apPath) != 0);
+    }
 
     bool IsModLayerFile(const char* apPath)
     {
@@ -1837,7 +1843,7 @@ void SetModList(const char* apIniPath)
         for (char& c : kDir)
             if (c == '\\')
                 c = '/';
-        const bool bAbs = (!kDir.empty() && kDir[0] == '/') || LabelLength(kDir) != 0;
+        const bool bAbs = (!kDir.empty() && kDir[0] == '/') || LabelLength(kDir.c_str()) != 0;
         const bool bHasSep = kDir.find('/') != std::string::npos;
         if (!bAbs)
         {

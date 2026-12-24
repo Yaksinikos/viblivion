@@ -258,11 +258,14 @@ FileFinder::FILE_LOCATION FileFinder::LookForFile(char* apFilePath, UInt32 aiFla
         if (port::IsModLayerFile(apFilePath))
             return HARDDRIVE;
         // Many callers pass asset paths without the Data\ prefix (e.g. "Textures\..."); check the Data-relative
-        // mod location too so mod-only loose files are not hidden by the BSA.
-        if (apFilePath && *apFilePath && _strnicmp(apFilePath, "Data\\", 5) &&
-            _strnicmp(apFilePath, "Data/", 5) && !(apFilePath[0] && apFilePath[1] == ':'))
+        // mod location too so mod-only loose files are not hidden by the BSA. Not when the caller asked for no base
+        // path probing, and not for a name that already says where it lives: prefixing those finds nothing.
+        if (!(aiFlags & SKIP_PATHS) && apFilePath && *apFilePath && _strnicmp(apFilePath, "Data\\", 5) &&
+            _strnicmp(apFilePath, "Data/", 5) && !port::IsAbsolutePath(apFilePath))
         {
-            char acDataPath[260];
+            // Callers hand one of the game's path buffers, 0x104 wide as Exist's own and as the search paths below
+            // assume; the name handed back has to fit that, which is why the prefix is measured, not guessed.
+            char acDataPath[0x104];
             snprintf(acDataPath, sizeof(acDataPath), "Data\\%s", apFilePath);
             if (strlen(acDataPath) == strlen(apFilePath) + 5 && port::IsModLayerFile(acDataPath))
             {

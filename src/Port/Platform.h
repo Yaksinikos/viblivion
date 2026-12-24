@@ -40,6 +40,20 @@ namespace port
 #endif
 #endif
 
+#ifdef VIBLIVION
+    // Whether a name already says where it lives: a leading separator, a UNC pair, or a volume label ("C:",
+    // "sdmc:"). A caller that looks below Data has to leave such a name as it is. FilesPosix.cpp answers with the
+    // rule it resolves paths by; on Windows this is the shell's own.
+#ifdef _WIN32
+    inline bool IsAbsolutePath(const char* apPath)
+    {
+        return apPath && (apPath[0] == '\\' || apPath[0] == '/' || (apPath[0] && apPath[1] == ':'));
+    }
+#else
+    bool IsAbsolutePath(const char* apPath);
+#endif
+#endif
+
 #ifndef _WIN32
     // POSIX only for now: nothing outside FilesPosix.cpp calls these list helpers yet.
     // Where the mods tree holds a file the layers did not answer with: the mod folder that holds it, or an empty name
