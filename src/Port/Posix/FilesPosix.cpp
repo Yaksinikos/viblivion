@@ -1447,13 +1447,15 @@ namespace
         return true;
     }
 
-    // Caller holds g_kIniLock.
-    IniFile* LoadIni(const std::string& akPath)
+    // Caller holds g_kIniLock. abReadLayers takes the file from a mod folder when one holds it; the write path passes
+    // false so an edited INI keeps the settings of the file it saves to.
+    IniFile* LoadIni(const std::string& akPath, bool abReadLayers = true)
     {
         if (!g_pInis)
             g_pInis = new std::unordered_map<std::string, IniFile>;
+        const std::string kFrom = abReadLayers ? ResolveRead(akPath.c_str()) : akPath;
         struct stat s;
-        bool bExists = !stat(akPath.c_str(), &s);
+        bool bExists = !stat(kFrom.c_str(), &s);
         auto it = g_pInis->find(akPath);
         if (it != g_pInis->end() && it->second.bMemory)
             return &it->second;
@@ -1477,7 +1479,7 @@ namespace
         {
             f.kMtime = s.st_mtim;
             f.iSize = s.st_size;
-            if (FILE* p = __real_fopen(akPath.c_str(), "rb"))
+            if (FILE* p = __real_fopen(kFrom.c_str(), "rb"))
             {
                 std::string kLine;
                 int c;
@@ -1953,7 +1955,7 @@ BOOL WritePrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpStr
     std::lock_guard<std::mutex> l(g_kIniLock);
     if (SessionValue(lpAppName, lpKeyName))
         return TRUE;   // a session override stays out of the file
-    IniFile* f = LoadIni(kPath);
+    IniFile* f = LoadIni(kPath, false);  // edited and saved back: not the mod folder's copy
     std::vector<std::string>& v = f->kLines;
     int iSection = -1, iEnd = (int)v.size();
     for (int i = 0; i < (int)v.size(); ++i)
