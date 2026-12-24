@@ -98,34 +98,20 @@ Most settings change in-game, in the Video and Controls menus. Oblivion.ini keys
 - [Display] iAdaptiveMinScale=60: lowest resolution scale adaptive resolution drops to
 - [Display] iUIScale=100: interface size in percent, 75 to 150
 - [Display] bShowStats=0: performance overlay, toggled with L + R + Minus on a pad
-- [Display] bFSR=0: Switch only (on in the Switch preset, toggled in the Video menu): upscale a scaled scene with AMD FSR 1 instead of bilinear filtering
-- [Display] fFSRSharpness=0.2: Switch only: FSR sharpening in stops, 0 the sharpest
+- [Display] bFSR=0: upscale a scaled scene with AMD FSR 1 instead of bilinear filtering; Switch only, on in its preset
+- [Display] fFSRSharpness=0.2: FSR sharpening in stops, 0 the sharpest; Switch only
 - [Controls] fJoystickLookSensitivity=0.002: stick look sensitivity, apart from the mouse's
-- [Controls] bSwapJoystickLookAxes=0: swap horizontal and vertical look on a 4-axis legacy joystick
-  that reports the two axes the other way round; the Controls menu's "Swap Look Axes" option writes it
-- Controls menu: every row shows Keyboard & Mouse, Game Controller and Joystick columns; a raw joystick
-  binds to its own column and saves as the leading byte (offset by one) of the same [Controls] INI value,
-  and a raw pad alone takes over the controller row's binds from files written before the split. The columns never cross: a Game Controller
-  drives only the controller row, a raw pad only the joystick row. A fresh raw pad starts with the Xbox
-  layout in generic DirectInput button order (A, B, X, Y, LB, RB, LT, RT, Back, Start, L3, R3, with the
-  hat on the quick keys; Start stays unbound). Movement rows cannot be rebound - the engine reads the
-  stick axes hardwired there; the trade and drop shortcuts do bind raw buttons too. In menus the raw
-  column's bindings act like the console's (Menu Mode closes the menus again); the menu's 2D cursor
-  follows the stick (a controller's right one, a raw pad's X/Y pair) and the raw pad's Button 1
-  presses the left mouse button
-- The Controls menu's port-only texts (controller type row, "Controller Type", "Controller Sensitivity",
-  "Swap Look Axes", column headers and hints) take language-pack overrides from Data\Menus\strings.xml
-  keys (_nocontroller, _gamecontroller, _joystickcontroller, _controllertype, _padsensitivity,
-  _swaplookaxes, _padheader, _joystickheader, _clearcolumn, _deletehint, _padcancelhint, _keyscancelhint,
-  _paddevicename, _joydevicename, _joycancelhint, _dropaction, _rightdropaction, _dropverb, _confirmverb,
-  _shiftdrophint, _holdclickhint), keeping the built-in English until a pack defines them
-- [Controls] bAnalogMovement=1: move at the stick's angle, 0 for the original 8 directions
 - [Controls] fJoystickLookAccelStart=0.5, fJoystickLookAccelTime=0.4: stick look starts at half speed and reaches
   full speed after 0.4 seconds; a time of 0 turns it off
+- [Controls] bSwapJoystickLookAxes=0: swap look axes on a joystick that reports them the other way round
+- [Controls] bAnalogMovement=1: move at the stick's angle, 0 for the original 8 directions
 - [Controls] iConsoleKey=41: the console's key as a DirectInput code (41 is the key left of 1)
 - [Controls] MenuTransferOne=001DFF04, MenuTransferAll=002AFF05, MenuDropOne=001DFF08, MenuDropAll=0038FF05: the
   item shortcut modifiers as keyboard, mouse and controller bytes (FF unbound); set in Options > Controls
 - [HAVOK] bPhysicsInterpolation=1: fixed-step physics drawn with interpolation, when iUpdateType=0
+
+Controls bound to a raw joystick are stored in the same [Controls] values, in the first byte. Language packs can
+translate the port's Controls menu texts in Data\Menus\strings.xml, under keys starting with an underscore.
 
 On Switch, bNativeResolution is 0 and bAdaptiveResolution 1, plus:
 
@@ -136,5 +122,11 @@ On Switch, bNativeResolution is 0 and bAdaptiveResolution 1, plus:
 Environment variables the port reads, apart from developer-only ones:
 
 - VIBLIVION_USER_DIR: the folder holding saves, Oblivion.ini and Plugins.txt, in place of the one named above
-- VIBLIVION_VOICE_DEBUG=1: log each voice file the lookup tries and the one it chooses; unset or 0 keeps it quiet.
-  The log goes to the debugger on Windows (DebugView), to stderr on Linux and macOS, and to viblivion.log on Switch.
+- VIBLIVION_VOICE_DEBUG=1: log the voice files the lookup tries (DebugView on Windows, stderr on Linux and macOS,
+  viblivion.log on Switch)
+
+## Credits
+
+- [gnarlyman](https://github.com/gnarlyman) and [EchoEclipseWolf](https://github.com/EchoEclipseWolf), the project's
+  other main developers.
+- Everyone else who has contributed a fix or reported a bug.
