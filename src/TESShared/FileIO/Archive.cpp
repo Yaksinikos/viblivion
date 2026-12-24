@@ -2075,9 +2075,11 @@ UInt32 Archive::FindNewerAndInvalidate()
 #else
             FindClose(handle);
 #endif
+            // Only an archive that answered the find has a file time to compare against; on the branch above the
+            // walker would be handed an uninitialized one.
+            InvalidateOlderFilesByPath(sLocalMasterPath.uValue.str, "",
+                &findData.ftLastWriteTime);
         }
-        InvalidateOlderFilesByPath(sLocalMasterPath.uValue.str, "",
-            &findData.ftLastWriteTime);
     }
     return inumInvalidated;
 }
