@@ -281,9 +281,9 @@ namespace
         return kOut;
     }
 
-    // The layer folder standing in for a resolved Data folder, or empty. abFolder asks for a folder: a file of the
-    // same name does not hide a folder in the layers below it.
-    std::string LayerPath(const std::string& akPath, bool abFolder)
+    // The layer file standing in for a resolved Data path, or empty when no layer has that name. A folder ask is
+    // LayerFolderAt's, not this one's.
+    std::string LayerPath(const std::string& akPath)
     {
         const char* pRest = DataRemainder(akPath);
         if (!pRest)
@@ -292,7 +292,7 @@ namespace
         {
             std::string kTried = Resolve((g_kModLayers[i] + "/" + pRest).c_str());   // the casing on disk
             struct stat s;
-            if (!stat(kTried.c_str(), &s) && (abFolder ? S_ISDIR(s.st_mode) : true))
+            if (!stat(kTried.c_str(), &s))
                 return kTried;
         }
         return std::string();
@@ -333,7 +333,7 @@ namespace
                     return it->second;
             }
         }
-        std::string kHit = LayerPath(akPath, false);
+        std::string kHit = LayerPath(akPath);
         std::unique_lock<std::shared_timed_mutex> l(g_kCacheLock);
         if (!g_pLayerHits)
             g_pLayerHits = new std::unordered_map<std::string, std::string>;
