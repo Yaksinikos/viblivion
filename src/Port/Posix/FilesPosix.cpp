@@ -217,15 +217,30 @@ namespace
             it->second.kNames.erase(kLow);
     }
 
+    // A leading volume label as paths written on that device carry it ("C:", "sdmc:"): a letter, up to seven more
+    // alphanumerics, then a colon, the form both Windows and Switch use. Its length, or 0 when the name has none.
+    static size_t LabelLength(const std::string& akPath)
+    {
+        if (akPath.empty() || !isalpha((unsigned char)akPath[0]))
+            return 0;
+        size_t i = 1;
+        while (i < 8 && i < akPath.size() && isalnum((unsigned char)akPath[i]))
+            i++;
+        return i < akPath.size() && akPath[i] == ':' ? i + 1 : 0;
+    }
+
     std::string Resolve(const char* apPath)
     {
         std::string kIn(apPath);
         for (char& c : kIn)
             if (c == '\\')
                 c = '/';
-        // Drive letters ("C:/...") only reach here from data written on Windows; drop them.
-        if (kIn.size() >= 2 && kIn[1] == ':' && isalpha((unsigned char)kIn[0]))
-            kIn.erase(0, 2);
+        // Volume labels only reach here from data written on that device; drop the label, keep the rest. Switch
+        // names its root "sdmc:", so a single letter would leave the label as a folder of its own, and a path that
+        // starts with one is no longer matched against the Data folder or found by its real casing.
+        size_t uiLabel = LabelLength(kIn);
+        if (uiLabel)
+            kIn.erase(0, uiLabel);
         std::string kOut;
         size_t i = 0;
         if (!kIn.empty() && kIn[0] == '/')
@@ -418,9 +433,9 @@ namespace port
             return;
         g_pDataRoot = new std::string(Resolve("Data"));
         // Data is also named absolutely: the Switch build runs from sdmc:/switch/oblivion and asks for its files
-        // that way, and an absolute -Data works on every platform. Resolve leaves such a name as it is, so the
-        // layers are matched against the same folder with the working directory in front. Without it an absolute
-        // path is never below Data, and the mod folders are skipped for it.
+        // that way, and an absolute -Data works on every platform. Resolve drops the label and keeps the folder it
+        // names, so the layers are matched against the same folder with the working directory in front. Without it
+        // an absolute path is never below Data, and the mod folders are skipped for it.
         char acCwd[4096];
         if (!g_pDataRoot->empty() && (*g_pDataRoot)[0] != '/' && getcwd(acCwd, sizeof(acCwd)))
         {
