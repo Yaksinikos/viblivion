@@ -229,7 +229,10 @@ namespace
         return apPath[i] == ':' ? i + 1 : 0;
     }
 
-    std::string Resolve(const char* apPath)
+    // The name with every folder and file spelled as the disk spells it. abFound, when given, says the whole name was
+    // found: a caller that only asks whether something is there needs no stat after this, which on the Switch's SD
+    // card costs a round trip per mod folder.
+    std::string Resolve(const char* apPath, bool* pbFound = 0)
     {
         std::string kIn(apPath);
         for (char& c : kIn)
@@ -278,6 +281,8 @@ namespace
         }
         if (kOut.empty())
             kOut = ".";
+        if (pbFound)
+            *pbFound = !bMissing && kOut != ".";  // an empty name is the working folder, not a found file
         return kOut;
     }
 
@@ -290,9 +295,11 @@ namespace
             return std::string();
         for (size_t i = g_kModLayers.size(); i-- > 0;)
         {
-            std::string kTried = Resolve((g_kModLayers[i] + "/" + pRest).c_str());   // the casing on disk
-            struct stat s;
-            if (!stat(kTried.c_str(), &s))
+            // The resolver spells the name as the disk spells it, and it says whether every part was there: a name
+            // no layer holds is answered from the folder listing it already needed, not by another stat per layer.
+            bool bFound = false;
+            std::string kTried = Resolve((g_kModLayers[i] + "/" + pRest).c_str(), &bFound);
+            if (bFound)
                 return kTried;
         }
         return std::string();
