@@ -4,6 +4,9 @@
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiSystem.h"
 #include "SDK/BSMemory/MemoryHeap.h"
 #include <string.h>
+#ifdef VIBLIVION
+#include "Port/Platform.h"
+#endif
 
 // GLOBAL PC1.2.1 0x00A853D0 XB1.2.1 0x82049A98 PC1.2 0x00A95440 PC1.1 0x00A4C2CC PC1.0 0x00A3B72C XB1.0 ?. Name src: OR PDB
 const SInt32 NiFile::ms_iSeekSet = 0;
@@ -36,7 +39,13 @@ NiFile::NiFile(const char* pcName, OpenMode eMode, UInt32 uiBufferSize) throw()
     }
 
 #if _MSC_VER >= 1400
-    m_bGood = (fopen_s(&m_pFile, pcName, pcMode) == 0 && m_pFile != NULL);
+#ifdef VIBLIVION
+    // Reads go through the mod folders; fopen_s is the one CRT call the Windows build cannot see through.
+    if (pcMode[0] == 'r')
+        m_bGood = ((m_pFile = port::OpenReadFile(pcName, pcMode)) != NULL);
+    else
+#endif
+        m_bGood = (fopen_s(&m_pFile, pcName, pcMode) == 0 && m_pFile != NULL);
 #else //#if _MSC_VER >= 1400
     m_pFile = fopen(pcName, pcMode);
     m_bGood = (m_pFile != NULL);

@@ -2,6 +2,7 @@
 #include "BSHavok/bhkBlendController.h"
 #ifdef VIBLIVION
 #include "FpsUnlock.h"
+#include "Port/Platform.h"
 #endif
 #include "BSHavok/bhkCharacterController.h"
 #include "BSHavok/bhkCollisionObject.h"
@@ -601,7 +602,12 @@ UInt32 BSFaceGenModel::GetEstimatedEGMDataSize()
     if (pPath && pPath->Length())
     {
         WIN32_FILE_ATTRIBUTE_DATA info1;
+#ifdef VIBLIVION
+        // The size follows the file the game would read, which may be the copy a mod folder supplies.
+        const char* pName = port::ResolveReadPathTemp(pPath->m_data);
+#else
         const char* pName = pPath->m_data;
+#endif
         if (GetFileAttributesExA(pName, GetFileExInfoStandard, &info1))
             size = info1.nFileSizeLow;
     }
@@ -671,7 +677,12 @@ UInt32 BSFaceGenModel::GetEstimatedEGTDataSize()
     if (pPath && pPath->Length())
     {
         WIN32_FILE_ATTRIBUTE_DATA info1;
+#ifdef VIBLIVION
+        // The size follows the file the game would read, which may be the copy a mod folder supplies.
+        const char* pName = port::ResolveReadPathTemp(pPath->m_data);
+#else
         const char* pName = pPath->m_data;
+#endif
         if (GetFileAttributesExA(pName, GetFileExInfoStandard, &info1))
             size = info1.nFileSizeLow;
     }

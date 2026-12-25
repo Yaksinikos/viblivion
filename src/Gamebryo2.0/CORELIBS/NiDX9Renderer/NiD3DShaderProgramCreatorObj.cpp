@@ -14,6 +14,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
+#ifdef VIBLIVION
+#include "Port/Platform.h"
+#endif
 
 // Name src: Gamebryo 1.2.2.6.
 // FUNCTION PC1.2.1 F0x0077BD50 XB1.2.1 ? PC1.2 F0x008BB520 PC1.1 0x006E0AD0 PC1.0 0x006E0B20 XB1.0 ?.
@@ -42,8 +45,14 @@ bool NiD3DShaderProgramCreatorObj::LoadShaderCodeFromFile(
         return false;
     }
 
+#ifdef VIBLIVION
+    // A compiled shader may ship inside a mod folder, and on Windows CreateFileA is the real call.
+    HANDLE file = CreateFileA(port::ResolveReadPathTemp(acShaderPath), GENERIC_READ, FILE_SHARE_READ, 0,
+        OPEN_EXISTING, 0, 0);
+#else
     HANDLE file = CreateFileA(acShaderPath, GENERIC_READ, FILE_SHARE_READ, 0,
         OPEN_EXISTING, 0, 0);
+#endif
     if (file == INVALID_HANDLE_VALUE)
     {
         NiShaderFactory::ReportError(1, 0, "Invalid shader file %s\n", acShaderPath);
