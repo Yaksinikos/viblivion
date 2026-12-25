@@ -30,7 +30,7 @@ inline FILE* OpenPortLogFile()
     const char* pName = PortLogFileName();
     if (!pName)
         return 0;
-    FILE* pFile = fopen(pName, "wb");
+    FILE* pFile = fopen(pName, "a");  // append, as the README promises: a crash run's log survives the retry
     if (pFile)
         setvbuf(pFile, 0, _IONBF, 0);
     return pFile;
