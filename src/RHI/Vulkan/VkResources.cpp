@@ -286,7 +286,7 @@ bool VulkanDevice::StagingAlloc(VkDeviceSize uiSize, StagingSlice& kOut)
                 uiPick = m_uiStagingCur;
             else
             {
-                // Only here does the GPU's progress matter: on NVK for Horizon a timeline read is a service call.
+                // Only here does the GPU's progress matter: a timeline read can be a driver call.
                 uint64_t uiGfxDone = GfxCompleted(), uiXferDone = XferCompleted();
                 // The current block is full: the next free one in order, else a new one under the cap.
                 for (uint32_t i = 1; i <= n && uiPick == ~0u; i++)
@@ -1210,12 +1210,23 @@ HRESULT VulkanDevice::UpdateTexture(BaseTexture* pSrc, BaseTexture* pDst)
     return D3D_OK;
 }
 
-HRESULT VulkanDevice::UpdateSurface(Surface* pSrc, const RECT*, Surface* pDst, const POINT*)
+HRESULT VulkanDevice::UpdateSurface(Surface* pSrc, const RECT* pSrcRect, Surface* pDst, const POINT* pDstPoint)
 {
     VkSurfaceObj* s = static_cast<VkSurfaceObj*>(pSrc);
     VkSurfaceObj* d = static_cast<VkSurfaceObj*>(pDst);
     if (!s || !d)
         return D3DERR_INVALIDCALL;
+    // Whole surfaces of one size and format only: the upload takes the source's full pitch and rows.
+    const bool bWholeSrc = !pSrcRect || (pSrcRect->left == 0 && pSrcRect->top == 0 &&
+                                         pSrcRect->right == (LONG)s->Width() && pSrcRect->bottom == (LONG)s->Height());
+    if (!bWholeSrc || (pDstPoint && (pDstPoint->x || pDstPoint->y)) || s->Width() != d->Width() ||
+        s->Height() != d->Height() || s->m_pStorage->d3dFormat != d->m_pStorage->d3dFormat)
+    {
+        static std::atomic<bool> s_aLogged{false};
+        if (!s_aLogged.exchange(true))
+            Log("Vulkan: UpdateSurface of part of a surface or between sizes or formats refused");
+        return D3DERR_INVALIDCALL;
+    }
     uint8_t* pData = s->m_pStorage->cpu[s->m_uiSub];
     if (pData && d->m_pStorage->hasImage)
         UploadSub(*d->m_pStorage, d->m_uiSub, pData, s->m_pStorage->SubPitch(s->Level()));
@@ -1476,7 +1487,7 @@ HRESULT VulkanDevice::W_ColorFill(Surface* pSurface, const RECT* pRect, D3DCOLOR
 HRESULT VulkanDevice::GetImageInfoFromFileInMemory(const void* pSrcData, UINT SrcDataSize, ImageInfo* pInfo)
 {
     DDSInfo k;
-    if (!pInfo || !ParseDDS(pSrcData, SrcDataSize, k))
+    if (!pInfo || !vk::ParseDDS(pSrcData, SrcDataSize, k))
         return D3DERR_INVALIDCALL;
     pInfo->Width = k.width;
     pInfo->Height = k.height;
@@ -1916,7 +1927,7 @@ HRESULT VulkanDevice::CreateTextureFromDDS(const void* pData, UINT uiSize, D3DRE
 {
     *ppOut = 0;
     DDSInfo k;
-    if (!ParseDDS(pData, uiSize, k) || k.type != eWant)
+    if (!vk::ParseDDS(pData, uiSize, k) || k.type != eWant)
         return D3DERR_INVALIDCALL;
     TexStorage* s = 0;
     BaseTexture* pTex = 0;

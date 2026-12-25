@@ -365,7 +365,7 @@ bool MapMenu::DoGamepad(Interface::enumGamepadButtons aiButton, float afValue)
             if (NiPoint3::ZERO == pPlayer->GetPlayerWorldMapMarkerLoc())
                 Interface::CreateMessageMenu(sSetMarkerQuestion.uValue.str, MarkerSetFunc, 1, sYes.uValue.str, sNo.uValue.str, 0);
             else
-                Interface::CreateMessageMenu(sMoveMarkerQuestion.uValue.str, MarkerSetFunc, 1, sMoveMarker.uValue.str, sLeaveMarker.uValue.str, sRemoveMarker.uValue.str, 0);
+                Interface::CreateMessageMenu(sMoveMarkerQuestion.uValue.str, MarkerSetFunc, 1, sMoveMarker.uValue.str, sLeaveMarker.uValue.str, sRemoveMarker.uValue.str, (const char*)0);
             return false;
         }
         if (this->pBackground->GetFloat(Tile::eUser0) == 1.0f)
@@ -376,7 +376,7 @@ bool MapMenu::DoGamepad(Interface::enumGamepadButtons aiButton, float afValue)
             if (pPlayer->GetPlayerWorldMapMarkerLoc() == NiPoint3::ZERO)
                 Interface::CreateMessageMenu(sSetMarkerQuestion.uValue.str, MarkerSetFunc, 1, sYes.uValue.str, sNo.uValue.str, 0);
             else
-                Interface::CreateMessageMenu(sMoveMarkerQuestion.uValue.str, MarkerSetFunc, 1, sMoveMarker.uValue.str, sLeaveMarker.uValue.str, sRemoveMarker.uValue.str, 0);
+                Interface::CreateMessageMenu(sMoveMarkerQuestion.uValue.str, MarkerSetFunc, 1, sMoveMarker.uValue.str, sLeaveMarker.uValue.str, sRemoveMarker.uValue.str, (const char*)0);
             return false;
         }
     }
@@ -646,7 +646,7 @@ void MapMenu::DoClick(SInt32 aiID, Tile* apTarget)
                 if (pPlayer->GetPlayerWorldMapMarkerLoc() == NiPoint3::ZERO)
                     Interface::CreateMessageMenu(sSetMarkerQuestion.uValue.str, MarkerSetFunc, 1, sYes.uValue.str, sNo.uValue.str, 0);
                 else
-                    Interface::CreateMessageMenu(sMoveMarkerQuestion.uValue.str, MarkerSetFunc, 1, sMoveMarker.uValue.str, sLeaveMarker.uValue.str, sRemoveMarker.uValue.str, 0);
+                    Interface::CreateMessageMenu(sMoveMarkerQuestion.uValue.str, MarkerSetFunc, 1, sMoveMarker.uValue.str, sLeaveMarker.uValue.str, sRemoveMarker.uValue.str, (const char*)0);
             }
             return;
         }
@@ -661,7 +661,7 @@ void MapMenu::DoClick(SInt32 aiID, Tile* apTarget)
                 if (pPlayer->GetPlayerWorldMapMarkerLoc() == NiPoint3::ZERO)
                     Interface::CreateMessageMenu(sSetMarkerQuestion.uValue.str, MarkerSetFunc, 1, sYes.uValue.str, sNo.uValue.str, 0);
                 else
-                    Interface::CreateMessageMenu(sMoveMarkerQuestion.uValue.str, MarkerSetFunc, 1, sMoveMarker.uValue.str, sLeaveMarker.uValue.str, sRemoveMarker.uValue.str, 0);
+                    Interface::CreateMessageMenu(sMoveMarkerQuestion.uValue.str, MarkerSetFunc, 1, sMoveMarker.uValue.str, sLeaveMarker.uValue.str, sRemoveMarker.uValue.str, (const char*)0);
             }
             return;
         }

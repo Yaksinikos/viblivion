@@ -686,6 +686,37 @@ private:
     bool Ps1Legacy() const { return m_ps && m_major == 1 && m_minor < 4; }
     bool Legacy() const { return m_opt.legacyFloatMul; }
 
+    bool DefValue(const Operand& r, uint32_t c, float& f) const
+    {
+        if (r.type != RegConst || r.rel || (r.mod != ModNone && r.mod != ModNeg))
+            return false;
+        auto it = m_defF.find(r.num);
+        if (it == m_defF.end())
+            return false;
+        memcpy(&f, &it->second->def[(r.swizzle >> (2 * c)) & 3], 4);
+        f = r.mod == ModNeg ? -f : f;
+        return true;
+    }
+
+    // cmp/cnd of def constants: 1 for 1/0, 2 for 0/1, else 0.
+    int ConstSelect(const Instr& in, uint32_t mask) const
+    {
+        int kind = 0;
+        for (uint32_t c = 0; c < 4; c++)
+        {
+            float a, b;
+            if (!((mask >> c) & 1))
+                continue;
+            if (!DefValue(in.src[1], c, a) || !DefValue(in.src[2], c, b))
+                return 0;
+            const int k = a == 1.0f && b == 0.0f ? 1 : a == 0.0f && b == 1.0f ? 2 : 0;
+            if (!k || (kind && k != kind))
+                return 0;
+            kind = k;
+        }
+        return kind;
+    }
+
     std::string FltMax()
     {
         m_needFltMax = true;
@@ -1512,7 +1543,9 @@ private:
             case OpSge:
             {
                 const char* op = in.op == OpSlt ? "<" : ">=";
-                if (n == 1)
+                if (n == 1 && m_opt.flatSelects)
+                    v = "float(" + L(0) + " " + op + " " + L(1) + ")";
+                else if (n == 1)
                     v = "((" + L(0) + " " + op + " " + L(1) + ") ? 1.0 : 0.0)";
                 else
                     v = vt + "(" + (in.op == OpSlt ? "lessThan(" : "greaterThanEqual(") + L(0) + ", " + L(1) + "))";
@@ -1522,7 +1555,19 @@ private:
             case OpCnd:
             {
                 const bool cmp = in.op == OpCmp;
-                if (n == 1)
+                const int kind = m_opt.flatSelects ? ConstSelect(in, m) : 0;
+                if (kind)
+                {
+                    std::string c = n == 1 ? L(0) + (cmp ? " >= 0.0" : " > 0.5")
+                                           : std::string(cmp ? "greaterThanEqual(" : "greaterThan(") + L(0) + ", " +
+                                                 vt + (cmp ? "(0.0))" : "(0.5))");
+                    if (kind == 2)
+                        c = n == 1 ? "!(" + c + ")" : "not(" + c + ")";
+                    v = std::string(vt) + "(" + c + ")";
+                }
+                else if (n == 1 && m_opt.flatSelects)
+                    v = "mix(" + L(2) + ", " + L(1) + ", " + L(0) + (cmp ? " >= 0.0" : " > 0.5") + ")";
+                else if (n == 1)
                     v = "((" + L(0) + (cmp ? " >= 0.0" : " > 0.5") + ") ? " + L(1) + " : " + L(2) + ")";
                 else
                     v = "mix(" + L(2) + ", " + L(1) + ", " + (cmp ? "greaterThanEqual(" : "greaterThan(") + L(0) +

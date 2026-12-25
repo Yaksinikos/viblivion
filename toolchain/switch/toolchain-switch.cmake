@@ -1,8 +1,7 @@
 # Nintendo Switch (libnx, aarch64): clang compiles against devkitA64's newlib, libstdc++ and libnx; devkitA64's g++
 # links with libnx's switch.specs. Clang because the code needs -fms-compatibility, which GCC lacks.
 #   cmake -G Ninja -B build/switch -DCMAKE_TOOLCHAIN_FILE=toolchain/switch/toolchain-switch.cmake
-# Needs DEVKITPRO (default /opt/devkitpro) with devkitA64, libnx, switch-sdl2, switch-openal-soft and switch-tools,
-# and build/nvk-switch from toolchain/switch/build-nvk.sh.
+# Needs DEVKITPRO (default /opt/devkitpro) with devkitA64, libnx, deko3d, switch-sdl2 and switch-tools.
 
 if(DEFINED ENV{DEVKITPRO})
     file(TO_CMAKE_PATH "$ENV{DEVKITPRO}" DEVKITPRO)

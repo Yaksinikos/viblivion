@@ -1,0 +1,273 @@
+uam v1.1.0 as a library: the core without main(), allocations freed per compile, messages to a
+replaceable log stream and DKSH to any FILE*. Altered from upstream (zlib licence, clause 2).
+
+diff --git a/meson.build b/meson.build
+index 1486cbc..9938869 100644
+--- a/meson.build
++++ b/meson.build
+@@ -7,11 +7,7 @@ project('uam', ['c', 'cpp'],
+ prog_python = import('python3').find_python()
+ has_mako = run_command(
+ 	prog_python, '-c',
+-	'''
+-from distutils.version import StrictVersion
+-import mako
+-assert StrictVersion(mako.__version__) > StrictVersion("0.8.0")
+-	''')
++	'import mako')
+ if has_mako.returncode() != 0
+ 	error('Python (3.x) mako module >= 0.8.0 required to build uam.')
+ endif
+@@ -78,9 +74,16 @@ uam_incs = []
+ subdir('source')
+ subdir('mesa-imported')
+ 
+-uam = executable(
++uam_lib = static_library(
+ 	'uam',
+ 	uam_files,
+ 	include_directories: uam_incs,
++)
++
++uam = executable(
++	'uam',
++	'source/main.cpp',
++	link_with: uam_lib,
++	include_directories: uam_incs,
+ 	install: true,
+ )
+diff --git a/source/compiler_iface.cpp b/source/compiler_iface.cpp
+index 7ce5809..0730944 100644
+--- a/source/compiler_iface.cpp
++++ b/source/compiler_iface.cpp
+@@ -286,6 +286,11 @@ DekoCompiler::~DekoCompiler()
+ 	if (m_glsl)
+ 		glsl_program_free(m_glsl);
+ 
++	free(m_info.bin.code);
++	free(m_info.bin.relocData);
++	free(m_info.bin.fixupData);
++	free(m_info.bin.syms);
++
+ 	glsl_frontend_exit();
+ }
+ 
+@@ -301,14 +306,14 @@ bool DekoCompiler::CompileGlsl(const char* glsl)
+ 	int ret = nv50_ir_generate_code(&m_info);
+ 	if (ret < 0)
+ 	{
+-		fprintf(stderr, "Error compiling program: %d\n", ret);
++		fprintf(uam_log_file(), "Error compiling program: %d\n", ret);
+ 		return false;
+ 	}
+ 
+ 	if (m_info.io.fp64_rcprsq)
+-		fprintf(stderr, "warning: program uses 64-bit floating point reciprocal/square root, for which only a rough approximation with 20 bits of mantissa is supported by hardware\n");
++		fprintf(uam_log_file(), "warning: program uses 64-bit floating point reciprocal/square root, for which only a rough approximation with 20 bits of mantissa is supported by hardware\n");
+ 	if (m_info.io.int_divmod)
+-		fprintf(stderr, "warning: program uses non-constant integer division/modulo, which is unsupported by hardware; floating point emulation with resulting loss of precision has been applied\n");
++		fprintf(uam_log_file(), "warning: program uses non-constant integer division/modulo, which is unsupported by hardware; floating point emulation with resulting loss of precision has been applied\n");
+ 
+ 	m_data = glsl_program_get_constant_buffer(m_glsl, m_dataSize);
+ 	RetrieveAndPadCode();
+@@ -623,6 +628,16 @@ void DekoCompiler::GenerateHeaders()
+ }
+ 
+ void DekoCompiler::OutputDksh(const char* dkshFile)
++{
++	FILE* f = fopen(dkshFile, "wb");
++	if (f)
++	{
++		OutputDksh(f);
++		fclose(f);
++	}
++}
++
++void DekoCompiler::OutputDksh(FILE* f)
+ {
+ 	DkshHeader hdr = {};
+ 	hdr.magic        = DKSH_MAGIC;
+@@ -632,8 +647,6 @@ void DekoCompiler::OutputDksh(const char* dkshFile)
+ 	hdr.programs_off = sizeof(DkshHeader);
+ 	hdr.num_programs = 1;
+ 
+-	FILE* f = fopen(dkshFile, "wb");
+-	if (f)
+ 	{
+ 		fwrite(&hdr, 1, sizeof(hdr), f);
+ 		fwrite(&m_dkph, 1, sizeof(m_dkph), f);
+@@ -654,8 +667,6 @@ void DekoCompiler::OutputDksh(const char* dkshFile)
+ 			fwrite(m_data, 1, m_dataSize, f);
+ 			FileAlign256(f);
+ 		}
+-
+-		fclose(f);
+ 	}
+ }
+ 
+diff --git a/source/compiler_iface.h b/source/compiler_iface.h
+index 63e1042..a4aaea6 100644
+--- a/source/compiler_iface.h
++++ b/source/compiler_iface.h
+@@ -39,6 +39,7 @@ public:
+ 
+ 	bool CompileGlsl(const char* glsl);
+ 	void OutputDksh(const char* dkshFile);
++	void OutputDksh(FILE* f);
+ 	void OutputRawCode(const char* rawFile);
+ 	void OutputTgsi(const char* tgsiFile);
+ };
+diff --git a/source/glsl_frontend.cpp b/source/glsl_frontend.cpp
+index 5e940ca..89f6df1 100644
+--- a/source/glsl_frontend.cpp
++++ b/source/glsl_frontend.cpp
+@@ -143,7 +143,7 @@ new_program(UNUSED struct gl_context *ctx, GLenum target,
+ 		return prog;
+ 	}
+ 	default:
+-		printf("bad target in new_program\n");
++		fprintf(uam_log_file(), "bad target in new_program\n");
+ 		return NULL;
+ 	}
+ }
+@@ -403,9 +403,9 @@ glsl_program glsl_program_create(const char* source, pipeline_stage stage)
+ 	_mesa_glsl_compile_shader(&gl_ctx, shader, false, false, true);
+ 	if (shader->CompileStatus != COMPILE_SUCCESS)
+ 	{
+-		fprintf(stderr, "Shader failed to compile.\n");
++		fprintf(uam_log_file(), "Shader failed to compile.\n");
+ 		if (shader->InfoLog && shader->InfoLog[0])
+-			fprintf(stderr, "%s\n", shader->InfoLog);
++			fprintf(uam_log_file(), "%s\n", shader->InfoLog);
+ 		goto _fail;
+ 	}
+ 	_mesa_clear_shader_program_data(&gl_ctx, prg);
+@@ -414,9 +414,9 @@ glsl_program glsl_program_create(const char* source, pipeline_stage stage)
+ 	link_shaders(&gl_ctx, prg);
+ 	if (prg->data->LinkStatus != LINKING_SUCCESS)
+ 	{
+-		fprintf(stderr, "Shader failed to link.\n");
++		fprintf(uam_log_file(), "Shader failed to link.\n");
+ 		if (prg->data->InfoLog && prg->data->InfoLog[0])
+-			fprintf(stderr, "%s\n", prg->data->InfoLog);
++			fprintf(uam_log_file(), "%s\n", prg->data->InfoLog);
+ 		goto _fail;
+ 	}
+ 	else
+@@ -437,18 +437,18 @@ glsl_program glsl_program_create(const char* source, pipeline_stage stage)
+ 		// Do the TGSI conversion
+ 		if (!st_link_shader(&gl_ctx, prg))
+ 		{
+-			fprintf(stderr, "st_link_shader failed\n");
++			fprintf(uam_log_file(), "st_link_shader failed\n");
+ 			goto _fail;
+ 		}
+ 
+ 		// Force OriginUpperLeft
+ 		if (linked_shader->Program->OriginUpperLeft)
+-			fprintf(stderr, "warning: origin_upper_left has no effect\n");
++			fprintf(uam_log_file(), "warning: origin_upper_left has no effect\n");
+ 		linked_shader->Program->OriginUpperLeft = GL_TRUE;
+ 
+ 		// Check for PixelCenterInteger (unsupported)
+ 		if (linked_shader->Program->PixelCenterInteger == GL_TRUE) {
+-			fprintf(stderr, "error: pixel_center_integer is not supported\n");
++			fprintf(uam_log_file(), "error: pixel_center_integer is not supported\n");
+ 			goto _fail;
+ 		}
+ 
+@@ -476,13 +476,13 @@ glsl_program glsl_program_create(const char* source, pipeline_stage stage)
+ 				rc = tgsi_translate_compute(&gl_ctx, linked_shader->Program);
+ 				break;
+ 			default:
+-				fprintf(stderr, "Unsupported stage\n");
++				fprintf(uam_log_file(), "Unsupported stage\n");
+ 				goto _fail;
+ 		}
+ 
+ 		if (!rc)
+ 		{
+-			fprintf(stderr, "Translation failed\n");
++			fprintf(uam_log_file(), "Translation failed\n");
+ 			goto _fail;
+ 		}
+ 
+@@ -501,7 +501,7 @@ glsl_program glsl_program_create(const char* source, pipeline_stage stage)
+ 			if (location != last_location)
+ 			{
+ 				last_location = location;
+-				fprintf(stderr, "error: uniform '%s' in driver constbuf (c[0x1][0x%03x]) not supported\n",
++				fprintf(uam_log_file(), "error: uniform '%s' in driver constbuf (c[0x1][0x%03x]) not supported\n",
+ 					p->Name,
+ 					// "(type=%d dim=%ux%u size=%u)"
+ 					//storage->type->base_type,
+@@ -579,10 +579,14 @@ unsigned glsl_program_compute_get_shared_size(glsl_program prg)
+ void glsl_program_free(glsl_program prg)
+ {
+ 	for (unsigned i = 0; i < MESA_SHADER_STAGES; i++) {
+-		if (prg->_LinkedShaders[i])
++		if (prg->_LinkedShaders[i]) {
++			_mesa_free_parameter_list(prg->_LinkedShaders[i]->Program->Parameters);
+ 			ralloc_free(prg->_LinkedShaders[i]->Program);
++			ralloc_free(prg->_LinkedShaders[i]);
++		}
+ 	}
+ 
++	delete prg->UniformHash;
+ 	delete prg->AttributeBindings;
+ 	delete prg->FragDataBindings;
+ 	delete prg->FragDataIndexBindings;
+diff --git a/source/glsl_frontend.h b/source/glsl_frontend.h
+index a63e24a..15191f4 100644
+--- a/source/glsl_frontend.h
++++ b/source/glsl_frontend.h
+@@ -1,5 +1,9 @@
+ #pragma once
+ #include <stdint.h>
++#include <stdio.h>
++
++extern "C" FILE* uam_log_file(void);
++extern "C" void uam_log_set(FILE* f);
+ 
+ struct gl_shader_program;
+ struct tgsi_token;
+diff --git a/source/meson.build b/source/meson.build
+index ea60677..a3f2084 100644
+--- a/source/meson.build
++++ b/source/meson.build
+@@ -2,7 +2,7 @@
+ uam_files += files(
+ 	'compiler_iface.cpp',
+ 	'glsl_frontend.cpp',
+-	'main.cpp',
+ 	'mini-os.c',
+ 	'tgsi_support.cpp',
++	'uam_switch.cpp',
+ )
+diff --git a/source/mini-os.c b/source/mini-os.c
+index b5293f8..0daa6a2 100644
+--- a/source/mini-os.c
++++ b/source/mini-os.c
+@@ -2,9 +2,21 @@
+ #include <stdlib.h>
+ #include "util/os_misc.h"
+ 
++static FILE* s_log;
++
++void uam_log_set(FILE* f)
++{
++	s_log = f;
++}
++
++FILE* uam_log_file(void)
++{
++	return s_log ? s_log : stderr;
++}
++
+ void os_log_message(const char *message)
+ {
+-	fputs(message, stderr);
++	fputs(message, uam_log_file());
+ }
+ 
+ const char* os_get_option(const char *name)

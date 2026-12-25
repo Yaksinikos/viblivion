@@ -8,9 +8,6 @@
 #include "RHI/Vulkan/VkDevice.h"
 #include <chrono>
 #include "RHI/Vulkan/VkPlatform.h"
-#ifdef __SWITCH__
-#include "Port/Switch/SwitchPort.h"
-#endif
 
 namespace rhi
 {
@@ -121,10 +118,6 @@ void VulkanDevice::WorkerMain()
 {
     m_dwWorkerThread = GetCurrentThreadId();
     m_uWorkerKey = ThreadKey();
-#ifdef __SWITCH__
-    port::nx::ProfilerAddThread("rhi worker");
-    port::nx::PinRhiWorker();
-#endif
     for (;;)
     {
         CsChunk* c = 0;
@@ -136,12 +129,7 @@ void VulkanDevice::WorkerMain()
             m_iWorkerIdleTicks += Ticks() - t0;
             g_pWorkerStage = "recording";
             if (m_kCsQueue.empty())
-            {
-#ifdef __SWITCH__
-                port::nx::ProfilerDropThread();
-#endif
                 return;  // stop requested and everything executed
-            }
             c = m_kCsQueue.front();
             m_kCsQueue.pop_front();
         }

@@ -8,6 +8,7 @@
 #            glslang; macOS also -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
 #   macOS:   cmake -G Ninja -B build/macos -DCMAKE_PREFIX_PATH=$(brew --prefix openal-soft)
 #            (Apple clang and ld64; SDL2, OpenAL Soft, MoltenVK and shaderc from Homebrew)
+#   Switch:  cmake --preset switch (devkitPro); toolchain/switch/build.sh adds deps
 cmake_minimum_required(VERSION 3.20)
 project(Oblivion C CXX)
 if(DEFINED TES4_STATIC_DEPS AND NOT DEFINED VIBLIVION_STATIC_DEPS)   # the old name
@@ -37,6 +38,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 set(SRC ${CMAKE_SOURCE_DIR}/src)
 set(DEPS ${CMAKE_SOURCE_DIR}/toolchain/deps)
 set(VIBLIVION_DEFINES VIBLIVION VIBLIVION_OBSE VIBLIVION_SDL)
+set(VIBLIVION_VULKAN ON)
 set(VIBLIVION_INCLUDES ${SRC} ${DEPS}/minimp3-48e3a08)
 
 if(WIN32)
@@ -60,6 +62,9 @@ else()
         set(SDL2_INCLUDE_DIRS ${NX_PORTLIBS}/include/SDL2)
         set(OPENAL_INCLUDE_DIR ${NX_OPENAL_DIR}/include)
         set(OPENAL_LIBRARY ${NX_OPENAL_DIR}/lib/libopenal.a)
+        set(VIBLIVION_DEKO3D ON)
+        set(VIBLIVION_VULKAN OFF)
+        list(APPEND VIBLIVION_DEFINES VIBLIVION_DEKO3D)
     else()
         if(APPLE)
             set(CMAKE_FIND_FRAMEWORK LAST)   # OpenAL Soft, not Apple's deprecated OpenAL.framework (no alext.h)
@@ -99,7 +104,6 @@ else()
         list(PREPEND VIBLIVION_INCLUDES ${SRC}/Port/Posix/include-macos)     # glibc header names
     endif()
     if(NX)
-        list(PREPEND VIBLIVION_INCLUDES ${SRC}/Port/Switch/include)
         list(APPEND VIBLIVION_DEFINES _GNU_SOURCE)   # newlib hides POSIX and GNU names under strict -std=c++NN
     endif()
     # MS compatibility as clang-cl has it (dependent-base lookup, false as a null pointer, duplicate explicit
@@ -197,24 +201,45 @@ if(APPLE OR WIN32 OR NX OR VIBLIVION_STATIC_DEPS)
   set_property(SOURCE ${VIBLIVION_FFMPEG_FILES} APPEND PROPERTY INCLUDE_DIRECTORIES ${FFMPEG_INCLUDE_DIRS})
 endif()
 
-# src/RHI and its Vulkan backend are not in the vcprojs: C++17 with the vendored Vulkan headers, volk and VMA, as in
-# build_x64.py. Vulkan entry points come through volk (SDL's loader in VIBLIVION_SDL builds); nothing links libvulkan.
 set(TP ${SRC}/ThirdParty)
-file(GLOB_RECURSE RHI_SOURCES CONFIGURE_DEPENDS ${SRC}/RHI/*.cpp)
-add_library(RHI STATIC ${RHI_SOURCES} ${TP}/volk/volk.c)
+# src/RHI, not in the vcprojs: C++17. Vulkan comes through volk; nothing links libvulkan.
+# deko3d builds take only the shader generators from Vulkan/.
+if(VIBLIVION_VULKAN)
+    file(GLOB_RECURSE RHI_SOURCES CONFIGURE_DEPENDS ${SRC}/RHI/*.cpp)
+    list(FILTER RHI_SOURCES EXCLUDE REGEX "/RHI/Deko3d/")
+    list(APPEND RHI_SOURCES ${TP}/volk/volk.c)
+else()
+    file(GLOB RHI_SOURCES CONFIGURE_DEPENDS ${SRC}/RHI/*.cpp)
+    list(APPEND RHI_SOURCES ${SRC}/RHI/Vulkan/DxsoTranslator.cpp ${SRC}/RHI/Vulkan/VkFixedFunction.cpp)
+endif()
+if(VIBLIVION_DEKO3D)
+    file(GLOB RHI_DEKO3D_SOURCES CONFIGURE_DEPENDS ${SRC}/RHI/Deko3d/*.cpp)
+    list(APPEND RHI_SOURCES ${RHI_DEKO3D_SOURCES})
+endif()
+add_library(RHI STATIC ${RHI_SOURCES})
 set_target_properties(RHI PROPERTIES CXX_STANDARD 17)
-target_compile_definitions(RHI PRIVATE ${VIBLIVION_DEFINES} ${Oblivion_DEFINES} VK_NO_PROTOTYPES NOMINMAX
-                           $<$<BOOL:${WIN32}>:VK_USE_PLATFORM_WIN32_KHR> $<$<BOOL:${NX}>:VK_USE_PLATFORM_VI_NN>)
-target_include_directories(RHI PRIVATE ${Oblivion_INCLUDES} ${VIBLIVION_INCLUDES} ${TP}/vulkan-headers/include
-                           ${TP}/volk ${TP}/vma ${TP}/shaderc/include)
-if(NX)
-    # GLSL to SPIR-V on static glslang (ShadercGlslang.cpp): Horizon cannot load shaderc at run time.
-    set(NX_GLSLANG_DIR ${CMAKE_SOURCE_DIR}/build/glslang-switch CACHE PATH "glslang: toolchain/switch/build-glslang.sh")
-    target_compile_definitions(RHI PRIVATE VIBLIVION_GLSLANG)
-    target_include_directories(RHI PRIVATE ${NX_GLSLANG_DIR}/include)
-elseif(VIBLIVION_STATIC_DEPS)
-    target_compile_definitions(RHI PRIVATE VIBLIVION_GLSLANG)   # no shaderc to load on the player's system
-    target_include_directories(RHI PRIVATE ${VIBLIVION_STATIC_DEPS}/include)
+target_compile_definitions(RHI PRIVATE ${VIBLIVION_DEFINES} ${Oblivion_DEFINES} NOMINMAX)
+target_include_directories(RHI PRIVATE ${Oblivion_INCLUDES} ${VIBLIVION_INCLUDES})
+if(VIBLIVION_VULKAN)
+    target_compile_definitions(RHI PRIVATE VK_NO_PROTOTYPES $<$<BOOL:${WIN32}>:VK_USE_PLATFORM_WIN32_KHR>)
+    target_include_directories(RHI PRIVATE ${TP}/vulkan-headers/include ${TP}/volk ${TP}/vma ${TP}/shaderc/include)
+    if(VIBLIVION_STATIC_DEPS)
+        target_compile_definitions(RHI PRIVATE VIBLIVION_GLSLANG)   # no shaderc to load on the player's system
+        target_include_directories(RHI PRIVATE ${VIBLIVION_STATIC_DEPS}/include)
+    endif()
+endif()
+if(VIBLIVION_DEKO3D)
+    set(VIBLIVION_UAM_DIR ${CMAKE_SOURCE_DIR}/build/uam-switch CACHE PATH "libuam: toolchain/switch/build-uam.sh")
+    if(EXISTS ${VIBLIVION_UAM_DIR}/lib/libuam.a)
+        target_compile_definitions(RHI PRIVATE VIBLIVION_UAM)
+        target_include_directories(RHI PRIVATE ${VIBLIVION_UAM_DIR}/include)
+        set(VIBLIVION_UAM_LIB ${VIBLIVION_UAM_DIR}/lib/libuam.a)
+        message(STATUS "deko3d: run-time shader compiles on ${VIBLIVION_UAM_LIB}")
+    else()
+        message(STATUS "deko3d: no ${VIBLIVION_UAM_DIR}/lib/libuam.a, shaders come only from the pack and SD cache")
+    endif()
+    set(VIBLIVION_UAM_LINKED "${VIBLIVION_UAM_LIB}" CACHE INTERNAL "libuam linked (package.sh ships its licence)")
+    option(VIBLIVION_DEKO3D_DEBUG "link deko3d's debug build" OFF)
 endif()
 target_compile_options(RHI PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${VIBLIVION_OPTIONS}>" $<$<BOOL:${WIN32}>:/EHsc>)
 list(APPEND VIBLIVION_LIBS RHI)
@@ -285,17 +310,13 @@ elseif(APPLE)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${VIBLIVION_VULKAN_LOADER}
                 $<TARGET_FILE_DIR:Oblivion>/libvulkan.1.dylib)
 elseif(NX)
-    # NVK linked statically (no loader on Horizon); SDL2's EGL/GLES and libdrm_nouveau only for SDL's own video code.
-    set(NX_NVK_DIR ${CMAKE_SOURCE_DIR}/build/nvk-switch CACHE PATH "NVK: lib/libvulkan.a from toolchain/switch/build-nvk.sh")
-    if(NOT EXISTS ${NX_NVK_DIR}/lib/libvulkan.a)
-        message(FATAL_ERROR "No ${NX_NVK_DIR}/lib/libvulkan.a: run toolchain/switch/build-nvk.sh")
-    endif()
+    # SDL2's EGL/GLES and libdrm_nouveau only for SDL's own video code.
     set_target_properties(Oblivion PROPERTIES OUTPUT_NAME Oblivion SUFFIX .elf)
+    set(NX_DEKO3D $<IF:$<BOOL:${VIBLIVION_DEKO3D_DEBUG}>,deko3dd,deko3d>)
     target_link_libraries(Oblivion PRIVATE -Wl,--start-group ${VIBLIVION_LIBS} -Wl,--end-group
-        ${FFMPEG_LINK_LIBRARIES} ${NX_GLSLANG_DIR}/lib/libglslang-switch.a ${NX_NVK_DIR}/lib/libvulkan.a
-        ${OPENAL_LIBRARY} -Wl,--start-group SDL2 EGL glapi drm_nouveau GLESv2 nx -Wl,--end-group stdc++ m)
-    # vk_icdGetInstanceProcAddr is the only way into the driver; the stack wrap is in Port/Switch.
-    target_link_options(Oblivion PRIVATE -Wl,--undefined=vk_icdGetInstanceProcAddr -Wl,--wrap=pthread_create
+        ${FFMPEG_LINK_LIBRARIES} ${VIBLIVION_UAM_LIB} ${OPENAL_LIBRARY}
+        -Wl,--start-group SDL2 EGL glapi drm_nouveau GLESv2 ${NX_DEKO3D} nx -Wl,--end-group stdc++ m)
+    target_link_options(Oblivion PRIVATE -Wl,--wrap=pthread_create
         -Wl,--wrap=fopen -Wl,@${SRC}/Port/Posix/elf_aliases.rsp -Wl,-Map,Oblivion.map)
 
     # .nro: nacp, icon and romfs (the ini preset); game data stays on the SD card.
@@ -307,15 +328,71 @@ elseif(NX)
         COMMAND ${NX_TOOLS}/nacptool --create "Oblivion" "Bethesda / new-coke" "${NX_VERSION}" ${CMAKE_BINARY_DIR}/Oblivion.nacp
         VERBATIM)
     file(GLOB_RECURSE NX_GLYPHS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/toolchain/glyphs/*.dds)
+    set(NX_ROMFS_COMMANDS "")
+    set(NX_ROMFS_DEPENDS "")
+    if(VIBLIVION_DEKO3D)
+        # Same clang for dksh_pack: GCC's cpuid.h clashes with Win32Compat.h.
+        set(VIBLIVION_DKSH_PACK ${CMAKE_SOURCE_DIR}/build/dksh.pack CACHE FILEPATH "deko3d shader pack for romfs")
+        set(VIBLIVION_GAME_DIR "$ENV{OBLIVION_DIR}" CACHE PATH "game folder for the shader precompile")
+        set(NX_DKSH_TOOL ${CMAKE_SOURCE_DIR}/toolchain/tools/dksh_pack/build.py)
+        set(NX_MANIFEST ${CMAKE_SOURCE_DIR}/toolchain/switch/pipelines.manifest)
+        set(NX_UAM ${VIBLIVION_UAM_DIR}/bin/uam)
+        if(NOT EXISTS ${NX_UAM} AND EXISTS ${NX_TOOLS}/uam)
+            message(WARNING "dksh.pack: no ${NX_UAM}, using devkitPro's uam, whose dual issue breaks some shaders on "
+                "hardware; run toolchain/switch/build-uam.sh")
+            set(NX_UAM ${NX_TOOLS}/uam)
+        endif()
+        if(EXISTS ${NX_DKSH_TOOL} AND EXISTS ${NX_UAM})
+            set(NX_DKSH_ARGS --uam ${NX_UAM} --manifest ${NX_MANIFEST} --out ${VIBLIVION_DKSH_PACK})
+            set(NX_DKSH_INPUTS ${NX_DKSH_TOOL})
+            if(VIBLIVION_GAME_DIR AND EXISTS "${VIBLIVION_GAME_DIR}/Data/Shaders")
+                file(GLOB NX_SDP CONFIGURE_DEPENDS "${VIBLIVION_GAME_DIR}/Data/Shaders/*.sdp")
+                list(APPEND NX_DKSH_ARGS --shaders "${VIBLIVION_GAME_DIR}/Data/Shaders")
+                list(APPEND NX_DKSH_INPUTS ${NX_SDP})
+            else()
+                message(STATUS "dksh.pack: fixed-function shaders only (set OBLIVION_DIR for the game's)")
+            endif()
+            # The port's DkShaderMisses GLSL, plus VIBLIVION_DKSH_GLSL folders.
+            set(VIBLIVION_DKSH_GLSL "" CACHE STRING "extra GLSL folders for dksh.pack (;-separated)")
+            foreach(_dir ${CMAKE_SOURCE_DIR}/toolchain/switch/dksh-glsl ${VIBLIVION_DKSH_GLSL})
+                if(IS_DIRECTORY ${_dir})
+                    file(GLOB _glsl CONFIGURE_DEPENDS ${_dir}/*.vert ${_dir}/*.frag)
+                    list(APPEND NX_DKSH_ARGS --glsl ${_dir})
+                    list(APPEND NX_DKSH_INPUTS ${_glsl})
+                endif()
+            endforeach()
+            add_custom_command(OUTPUT ${VIBLIVION_DKSH_PACK}
+                COMMAND ${CMAKE_COMMAND} -E env CXX=${CMAKE_CXX_COMPILER} ${Python3_EXECUTABLE} -I ${NX_DKSH_TOOL}
+                        --out ${CMAKE_BINARY_DIR}/dksh_pack --depfile ${CMAKE_BINARY_DIR}/dksh_pack.d
+                        --dep-target ${VIBLIVION_DKSH_PACK} -- ${NX_DKSH_ARGS}
+                DEPENDS ${NX_DKSH_INPUTS} ${NX_MANIFEST} ${NX_UAM}
+                DEPFILE ${CMAKE_BINARY_DIR}/dksh_pack.d
+                COMMENT "Compiling shaders to dksh.pack"
+                VERBATIM)
+            add_custom_target(dksh_pack DEPENDS ${VIBLIVION_DKSH_PACK})
+            list(APPEND NX_ROMFS_DEPENDS ${VIBLIVION_DKSH_PACK})
+        elseif(EXISTS ${VIBLIVION_DKSH_PACK})
+            list(APPEND NX_ROMFS_DEPENDS ${VIBLIVION_DKSH_PACK})
+        else()
+            message(STATUS "dksh.pack: none (no toolchain/tools/dksh_pack or uam)")
+        endif()
+        file(WRITE ${CMAKE_BINARY_DIR}/copy_if_exists.cmake
+            "if(EXISTS \"\${FROM}\")\n"
+            "    execute_process(COMMAND \"\${CMAKE_COMMAND}\" -E copy \"\${FROM}\" \"\${TO}\")\n"
+            "endif()\n")
+        set(NX_ROMFS_COMMANDS COMMAND ${CMAKE_COMMAND} -DFROM=${VIBLIVION_DKSH_PACK} -DTO=${NX_ROMFS}/dksh.pack
+            -P ${CMAKE_BINARY_DIR}/copy_if_exists.cmake)
+    endif()
     add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/Oblivion.nro
         COMMAND ${CMAKE_COMMAND} -E rm -rf ${NX_ROMFS}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${NX_ROMFS}
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/toolchain/switch/preset.txt ${NX_ROMFS}/preset.txt
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/toolchain/glyphs ${NX_ROMFS}/Glyphs
+        ${NX_ROMFS_COMMANDS}
         COMMAND ${NX_TOOLS}/elf2nro $<TARGET_FILE:Oblivion> ${CMAKE_BINARY_DIR}/Oblivion.nro --icon=${NX_ICON}
                 --nacp=${CMAKE_BINARY_DIR}/Oblivion.nacp --romfsdir=${NX_ROMFS}
         DEPENDS Oblivion ${CMAKE_BINARY_DIR}/Oblivion.nacp ${NX_ICON} ${CMAKE_SOURCE_DIR}/toolchain/switch/preset.txt
-                ${NX_GLYPHS}
+                ${NX_GLYPHS} ${NX_ROMFS_DEPENDS}
         VERBATIM)
     add_custom_target(nro ALL DEPENDS ${CMAKE_BINARY_DIR}/Oblivion.nro)
 else()
@@ -342,6 +419,10 @@ if(NOT NX)
     add_custom_target(glyphs ALL
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/toolchain/glyphs $<TARGET_FILE_DIR:Oblivion>/Glyphs
         DEPENDS Oblivion)
+endif()
+
+if(NX)
+    return()   # the rest builds host tools
 endif()
 
 # Build-time SPIR-V of the game's shader packages into VkShaders next to the binary, as build_x64.py does, so a first

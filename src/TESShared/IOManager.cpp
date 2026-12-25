@@ -2,6 +2,7 @@
 #include <intrin.h>
 #ifdef VIBLIVION
 #include "RenderThread.h"
+bool g_bIOFrameStart, g_bIOPostProcessDeferred;
 #endif
 #include <new>
 #include "Oblivion/AI/PlayerCharacter.h"
@@ -1016,8 +1017,16 @@ extern SettingT<INISettingCollection> iPostProcessMillisecondsLoadingQueuedPrior
 void IOManager::UpdateQueue()
 {
 #ifdef VIBLIVION
+    bool bWork = pPostProcessQueue->GetCount() || pModelLoader->pAttachDistant3DTaskQueue->GetCount();
+    // Attaching now would wait on the render thread; Main.cpp reruns it.
+    if (bWork && g_bIOFrameStart && RenderThreadBusyOnMain())
+    {
+        g_bIOPostProcessDeferred = true;
+        return;
+    }
+    g_bIOPostProcessDeferred = false;  // any run serves it
     // Before the budget: a render thread wait counted in it leaves one load a frame ("Loading area..." stall).
-    if (pPostProcessQueue->GetCount() || pModelLoader->pAttachDistant3DTaskQueue->GetCount())
+    if (bWork)
         RenderThreadTouch(RT_TOUCH_LOADS);
 #endif
     LARGE_INTEGER imaxTime;

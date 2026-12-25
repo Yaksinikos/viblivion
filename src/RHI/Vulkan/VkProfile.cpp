@@ -8,9 +8,7 @@
 #include <algorithm>
 #include <stdio.h>
 #include <stdlib.h>
-#ifdef __SWITCH__
-#include "Port/Switch/SwitchPort.h"
-#elif !defined(_WIN32)
+#ifndef _WIN32
 #include <time.h>
 #endif
 
@@ -24,9 +22,7 @@ namespace vk
 
 uint64_t ThreadCpuNs()
 {
-#ifdef __SWITCH__
-    return port::nx::ThreadCpuNs();
-#elif defined(_WIN32)
+#if defined(_WIN32)
     FILETIME c, e, k, u;
     if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u))
         return 0;
@@ -84,12 +80,6 @@ void VulkanDevice::ProfInit()
     if (!m_bProfGpu)
         Log("Vulkan: the queue has no timestamps, GPU columns of VkProfile.csv stay 0");
     m_dTimestampPeriod = m_kProps.limits.timestampPeriod;
-#ifdef __SWITCH__
-    // NVK on Horizon reports 1 ns, but the GM20B timer ticks at 19.2 MHz scaled to a 31.25 MHz base: 625/384 ns a
-    // tick (the "GPU timer" log line below checks it each run).
-    if (m_dTimestampPeriod == 1.0)
-        m_dTimestampPeriod = 625.0 / 384.0;
-#endif
     for (SlotProfile& s : m_akSlotProf)
     {
         if (!m_bProfGpu)

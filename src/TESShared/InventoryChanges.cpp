@@ -1386,7 +1386,12 @@ void InventoryChanges::InitScripts()
                     tmpcount--;
                 }
             }
+#ifdef VIBLIVION
+            // Existing unscripted extras can outnumber the count: an unsigned counter wraps to billions.
+            for (SInt32 i = tmpcount; i > 0; i--)
+#else
             for (UInt32 i = tmpcount; i; i--)
+#endif
             {
                 ExtraDataList* pextra = new ExtraDataList;
                 pchange->pExtraObjectList->AddHead(pextra);
@@ -1450,7 +1455,11 @@ void InventoryChanges::InitScripts()
                     tmpcount--;
                 }
             }
+#ifdef VIBLIVION
+            for (SInt32 i = tmpcount; i > 0; i--)
+#else
             for (UInt32 i = tmpcount; i; i--)
+#endif
             {
                 ExtraDataList* pextra = new ExtraDataList;
                 pchange->pExtraObjectList->AddHead(pextra);

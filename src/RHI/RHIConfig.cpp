@@ -45,5 +45,9 @@ bool rhi::IsProfilingConfigured()
 
 rhi::Backend rhi::GetConfiguredBackend()
 {
+#if defined(VIBLIVION_DEKO3D)
+    return BACKEND_DEKO3D;
+#else
     return BACKEND_VULKAN;
+#endif
 }

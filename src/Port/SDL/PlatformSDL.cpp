@@ -125,7 +125,7 @@ namespace port
             return 0;
         }
 #ifdef __SWITCH__
-        // SDL's Switch video has no Vulkan: the linked driver renders to the default NWindow; SDL keeps focus and events.
+        // SDL's Switch video is EGL only: the renderer takes the default NWindow over; SDL keeps focus and events.
         s_pWindow = SDL_CreateWindow(apTitle, 0, 0, 1280, 720, SDL_WINDOW_SHOWN | SDL_WINDOW_FULLSCREEN);
 #else
         // The Vulkan backend loads its entry points through SDL's loader (VkPlatformSDL.cpp).

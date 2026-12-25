@@ -1,5 +1,8 @@
 // Backend selection, logging and the screenshot request shared by all RHI backends.
 #include "RHI/RHI.h"
+#ifdef __SWITCH__
+#include "Port/Switch/SwitchPort.h"
+#endif
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -36,16 +39,26 @@ void Log(const char* pFormat, ...)
         acLine[uiLen++] = '\n';
         acLine[uiLen] = 0;
     }
+#ifdef __SWITCH__
+    // Async: a flush here can stall the render thread 50 ms on SD.
+    port::nx::LogWrite(port::nx::LOG_RHI, acLine, uiLen);
+#else
+    // Flushed per line so a crash keeps every line.
     EnterCriticalSection(LogLock());
+    static FILE* s_pFile;
     static bool s_bFirst = true;
-    FILE* pFile = fopen("RHI.log", s_bFirst ? "w" : "a");
-    s_bFirst = false;
-    if (pFile)
+    if (!s_pFile)
     {
-        fputs(acLine, pFile);
-        fclose(pFile);
+        s_pFile = fopen("RHI.log", s_bFirst ? "w" : "a");
+        s_bFirst = false;
+    }
+    if (s_pFile)
+    {
+        fputs(acLine, s_pFile);
+        fflush(s_pFile);
     }
     LeaveCriticalSection(LogLock());
+#endif
     OutputDebugStringA(acLine);
 }
 
@@ -54,10 +67,33 @@ Instance* CreateInstance(Backend eBackend)
     StartProfilerForCurrentThread();
     Instance* pInstance = 0;
     (void)eBackend;
+#if defined(VIBLIVION_DEKO3D)
+    pInstance = CreateDeko3dInstance();
+    Log("RHI: deko3d backend %s", pInstance ? "created" : "FAILED");
+#else
     pInstance = CreateVulkanInstance();
     Log("RHI: Vulkan backend %s", pInstance ? "created" : "FAILED");
+#endif
     return pInstance;
 }
+
+#if defined(VIBLIVION_DEKO3D)
+// The Vulkan backend defines these; deko3d builds don't compile it.
+namespace dk
+{
+FrameStats TakeFrameStats();
+void GetFrameTotals(uint64_t& auiPresents, double& afGpuWaitMs);
+void ShutdownForExit();
+}  // namespace dk
+
+FrameStats TakeFrameStats() { return dk::TakeFrameStats(); }
+
+void GetFrameTotals(uint64_t& auiPresents, double& afGpuWaitMs) { dk::GetFrameTotals(auiPresents, afGpuWaitMs); }
+
+void ShutdownForExit() { dk::ShutdownForExit(); }
+
+uint32_t g_uiStageGen;
+#endif
 
 Device* g_pActiveDevice;
 

@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <malloc.h>
 #include <pthread.h>
+#include <sys/iosupport.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -40,6 +41,242 @@ namespace
     bool g_bDockChanged;   // read and cleared by TakeDockChange on the main thread
     unsigned long long g_uiLastMemLog;
 }
+
+// Logs are buffered and written by their own thread: SD writes take 1-50 ms.
+namespace
+{
+const unsigned kLogChunk = 64u << 10;
+const unsigned long long kLogPollNs = 250000000ull, kLogEventGapNs = 2000000000ull, kLogStatsNs = 4000000000ull;
+const unsigned long long kLogFlushWaitNs = 2000000000ull, kLogFullWaitNs = 500000000ull;
+
+struct LogSink
+{
+    const char* pPath;
+    int iFlags;
+    unsigned uiCap;
+    int fd;  // -1 unopened, -2 closed at exit
+    char* pFill;
+    char* pDrain;
+    unsigned uiUsed;
+    unsigned long long uiFirstNs;
+    unsigned long long uiLastWriteNs;
+    bool bEvent;
+    bool bOpenLine, bOpenStats;  // mid-line, and that line is periodic
+    bool bFull;
+    unsigned uiDropped;
+};
+
+// Index 0 is stdout and stderr, then port::nx::LogFile.
+LogSink g_akLog[3] = {
+    {"sdmc:/switch/oblivion/viblivion.log", O_WRONLY | O_CREAT | O_TRUNC, 128u << 10, -1},
+    {"sdmc:/switch/oblivion/RHI.log", O_WRONLY | O_CREAT | O_TRUNC, 64u << 10, -1},
+    {"sdmc:/switch/oblivion/Harness.log", O_WRONLY | O_CREAT | O_APPEND, 16u << 10, -1},
+};
+Mutex g_kLogMutex;
+CondVar g_kLogWakeCv;
+CondVar g_kLogDoneCv;
+Thread g_kLogThread;
+Handle g_hLogNoWait = INVALID_HANDLE;  // LogNeverWait's thread
+bool g_bLogRunning, g_bLogStop;
+unsigned g_uiLogFlushReq, g_uiLogFlushDone;
+devoptab_t g_kLogTab;
+
+unsigned long long LogNowNs() { return armTicksToNs(armGetSystemTick()); }
+
+// The writer only while it runs; else under g_kLogMutex.
+void LogWriteAll(LogSink& rSink, const char* apData, unsigned auiSize)
+{
+    if (rSink.fd == -1)
+        rSink.fd = open(rSink.pPath, rSink.iFlags, 0644);
+    while (rSink.fd >= 0 && auiSize)
+    {
+        ssize_t iDone = write(rSink.fd, apData, auiSize);
+        if (iDone <= 0)
+            break;
+        apData += iDone;
+        auiSize -= (unsigned)iDone;
+    }
+}
+
+void LogWriteDropped(LogSink& rSink, unsigned auiDropped, bool abMidLine)
+{
+    char acNote[64];
+    int n = snprintf(acNote, sizeof(acNote), "%slog: %u writes dropped, the card was behind\n", abMidLine ? "\n" : "",
+                     auiDropped);
+    if (auiDropped && n > 0)
+        LogWriteAll(rSink, acNote, (unsigned)n);
+}
+
+// Harness.log's buffer is smaller than a chunk.
+bool LogSinkReady(const LogSink& rSink)
+{
+    return rSink.uiUsed && (rSink.bFull || rSink.uiUsed >= (rSink.uiCap < kLogChunk ? rSink.uiCap : kLogChunk));
+}
+
+// Called with g_kLogMutex held; drops it around each write.
+void LogDrain(bool abAll)
+{
+    unsigned long long uiNow = LogNowNs();
+    for (LogSink& rSink : g_akLog)
+    {
+        if (!rSink.uiUsed || !(abAll || LogSinkReady(rSink) || uiNow - rSink.uiFirstNs >= kLogStatsNs ||
+                               (rSink.bEvent && uiNow - rSink.uiLastWriteNs >= kLogEventGapNs)))
+            continue;
+        char* pData = rSink.pFill;
+        unsigned uiSize = rSink.uiUsed, uiDropped = rSink.uiDropped;
+        rSink.pFill = rSink.pDrain;
+        rSink.pDrain = pData;
+        rSink.uiUsed = 0;
+        rSink.uiDropped = 0;
+        rSink.bEvent = rSink.bFull = false;
+        rSink.uiLastWriteNs = uiNow;
+        condvarWakeAll(&g_kLogDoneCv);
+        mutexUnlock(&g_kLogMutex);
+        LogWriteAll(rSink, pData, uiSize);
+        LogWriteDropped(rSink, uiDropped, pData[uiSize - 1] != '\n');
+        mutexLock(&g_kLogMutex);
+    }
+}
+
+bool LogChunkReady()
+{
+    for (const LogSink& rSink : g_akLog)
+        if (LogSinkReady(rSink))
+            return true;
+    return false;
+}
+
+void LogWriterMain(void*)
+{
+    mutexLock(&g_kLogMutex);
+    while (!g_bLogStop)
+    {
+        if (g_uiLogFlushReq == g_uiLogFlushDone && !LogChunkReady())
+            condvarWaitTimeout(&g_kLogWakeCv, &g_kLogMutex, kLogPollNs);
+        unsigned uiReq = g_uiLogFlushReq;
+        LogDrain(uiReq != g_uiLogFlushDone);
+        g_uiLogFlushDone = uiReq;
+        condvarWakeAll(&g_kLogDoneCv);
+    }
+    mutexUnlock(&g_kLogMutex);
+}
+
+bool IsStatsLine(const char* apData, size_t auiSize)
+{
+    return (auiSize >= 7 && !memcmp(apData, "stats: ", 7)) || (auiSize >= 4 && !memcmp(apData, "RTT ", 4));
+}
+
+// aiKind: 1 periodic, 0 event, -1 by the line's start.
+void LogAppend(unsigned auiSink, const char* apData, size_t auiSize, int aiKind)
+{
+    if (!auiSize)
+        return;
+    LogSink& rSink = g_akLog[auiSink];
+    unsigned long long uiWaitEnd = 0;
+    mutexLock(&g_kLogMutex);
+    bool bStats = aiKind >= 0 ? aiKind > 0 : rSink.bOpenLine ? rSink.bOpenStats : IsStatsLine(apData, auiSize);
+    rSink.bOpenLine = apData[auiSize - 1] != '\n';
+    rSink.bOpenStats = bStats;
+    if (g_bLogRunning && !rSink.pFill)
+    {
+        rSink.pFill = (char*)malloc(rSink.uiCap);
+        rSink.pDrain = (char*)malloc(rSink.uiCap);
+        if (!rSink.pFill || !rSink.pDrain)
+        {
+            free(rSink.pFill);
+            free(rSink.pDrain);
+            rSink.pFill = rSink.pDrain = 0;
+        }
+    }
+    while (auiSize)
+    {
+        if (!g_bLogRunning || !rSink.pFill)
+        {
+            LogWriteAll(rSink, apData, (unsigned)auiSize);
+            break;
+        }
+        if (rSink.uiUsed == rSink.uiCap || (auiSize <= rSink.uiCap && rSink.uiCap - rSink.uiUsed < auiSize))
+        {
+            rSink.bFull = true;
+            condvarWakeAll(&g_kLogWakeCv);
+            unsigned long long uiNow = LogNowNs();
+            if (!uiWaitEnd)
+                uiWaitEnd = uiNow + kLogFullWaitNs;
+            if (rSink.uiDropped || uiNow >= uiWaitEnd || threadGetCurHandle() == g_hLogNoWait ||
+                threadGetCurHandle() == g_kLogThread.handle)
+            {
+                rSink.uiDropped++;  // once dropping, don't wait per line
+                break;
+            }
+            condvarWaitTimeout(&g_kLogDoneCv, &g_kLogMutex, uiWaitEnd - uiNow);
+            continue;
+        }
+        if (!rSink.uiUsed)
+            rSink.uiFirstNs = LogNowNs();
+        unsigned uiCopy = rSink.uiCap - rSink.uiUsed;
+        if (uiCopy > auiSize)
+            uiCopy = (unsigned)auiSize;
+        memcpy(rSink.pFill + rSink.uiUsed, apData, uiCopy);
+        rSink.uiUsed += uiCopy;
+        rSink.bEvent |= !bStats;
+        apData += uiCopy;
+        auiSize -= uiCopy;
+        if (LogSinkReady(rSink))
+            condvarWakeAll(&g_kLogWakeCv);
+    }
+    mutexUnlock(&g_kLogMutex);
+}
+
+ssize_t LogStdWrite(struct _reent*, void*, const char* apData, size_t auiSize)
+{
+    LogAppend(0, apData, auiSize, -1);
+    return (ssize_t)auiSize;
+}
+
+void LogStart()
+{
+    if (R_FAILED(threadCreate(&g_kLogThread, LogWriterMain, 0, 0, 0x10000, 0x2D, 2)))
+        return;
+    svcSetThreadCoreMask(g_kLogThread.handle, 2, 6);  // off the main thread's core 0
+    if (R_FAILED(threadStart(&g_kLogThread)))
+    {
+        threadClose(&g_kLogThread);
+        return;
+    }
+    g_bLogRunning = true;
+}
+
+void LogShutdown()
+{
+    mutexLock(&g_kLogMutex);
+    bool bRunning = g_bLogRunning;
+    g_bLogStop = true;
+    condvarWakeAll(&g_kLogWakeCv);
+    mutexUnlock(&g_kLogMutex);
+    if (bRunning)
+    {
+        threadWaitForExit(&g_kLogThread);
+        threadClose(&g_kLogThread);
+    }
+    mutexLock(&g_kLogMutex);
+    g_bLogRunning = false;
+    for (LogSink& rSink : g_akLog)
+    {
+        if (rSink.uiUsed)
+            LogWriteAll(rSink, rSink.pFill, rSink.uiUsed);
+        LogWriteDropped(rSink, rSink.uiDropped, rSink.uiUsed && rSink.pFill[rSink.uiUsed - 1] != '\n');
+        rSink.uiUsed = rSink.uiDropped = 0;
+        free(rSink.pFill);
+        free(rSink.pDrain);
+        rSink.pFill = rSink.pDrain = 0;
+        if (rSink.fd >= 0)
+            close(rSink.fd);
+        rSink.fd = -2;
+    }
+    condvarWakeAll(&g_kLogDoneCv);
+    mutexUnlock(&g_kLogMutex);
+}
+}  // namespace
 
 extern "C" void userAppInit(void)
 {
@@ -66,19 +303,19 @@ extern "C" void userAppInit(void)
     }
     mkdir(kHome, 0777);
     chdir(kHome);
+    // open, not fopen: the link wraps fopen into the engine's path resolver, which static init has not set up yet.
     if (g_iNxlink < 0)
+        g_akLog[0].fd = open(g_akLog[0].pPath, g_akLog[0].iFlags, 0644);
+    LogStart();
+    if (g_akLog[0].fd >= 0)
     {
-        // Unbuffered: a process that dies takes its stdio buffers with it.
-        // open, not fopen: the link wraps fopen into the engine's path resolver, which static init has not set up yet.
-        int fd = open("viblivion.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd >= 0)
-        {
-            dup2(fd, STDOUT_FILENO);
-            dup2(fd, STDERR_FILENO);
-            close(fd);
-            setvbuf(stdout, 0, _IONBF, 0);
-            setvbuf(stderr, 0, _IONBF, 0);
-        }
+        // Unbuffered: stdio holds nothing a dying process could lose.
+        g_kLogTab.name = "log";
+        g_kLogTab.write_r = LogStdWrite;
+        devoptab_list[STD_OUT] = &g_kLogTab;
+        devoptab_list[STD_ERR] = &g_kLogTab;
+        setvbuf(stdout, 0, _IONBF, 0);
+        setvbuf(stderr, 0, _IONBF, 0);
     }
     // Shell folders fall back here if the ini asks for My Games (SHGetFolderPathA in FilesPosix.cpp).
     setenv("VIBLIVION_USER_DIR", "/switch/oblivion", 0);
@@ -193,22 +430,6 @@ namespace nx
                     abOn ? "sampling" : "paused", g_uiProfCount.load(),
                     armTicksToNs(armGetSystemTick() - g_uiProfStartTick) * 1e-9);
     }
-
-    // The calling thread to the cores in the mask (from apEnv, else auiDefault); 0 or 7 leaves it on every core.
-    void PinThread(const char* apName, const char* apEnv, unsigned long auiDefault)
-    {
-        const char* pEnv = getenv(apEnv);
-        unsigned long uiMask = (pEnv ? strtoul(pEnv, 0, 0) : auiDefault) & 7;
-        if (!uiMask || uiMask == 7)
-            return;
-        s32 iIdeal = (uiMask & 2) ? 1 : (uiMask & 4) ? 2 : 0;
-        Result r = svcSetThreadCoreMask(CUR_THREAD_HANDLE, iIdeal, uiMask);
-        fprintf(stderr, "Switch: %s core mask %#lx, ideal core %d (%s)\n", apName, uiMask, (int)iIdeal,
-                R_SUCCEEDED(r) ? "set" : "failed");
-        LogThreadPlacement(apName);
-    }
-
-    void PinRhiWorker() { PinThread("rhi worker", "VIBLIVION_SWITCH_RHI_MASK", 6); }
 
     // From the thread itself: logs its placement and, with SWITCH_PROFILE=1 or 2, adds it to the sampler.
     void ProfilerAddThread(const char* apName)
@@ -482,6 +703,7 @@ extern "C" void userAppExit(void)
     romfsExit();
     if (g_iNxlink >= 0)
         socketExit();
+    LogShutdown();  // last: the above may log
 }
 
 // Every thread (the engine's, SDL's, OpenAL's, the driver's) gets a usable stack and a core of its own: libnx starts
@@ -514,6 +736,12 @@ namespace
         LogThreadPlacement(acName);
         return k.pfnStart(k.pArg);
     }
+}
+
+void port::nx::RaiseThreadPriority(const char* apName, int aiPriority)
+{
+    Result rc = svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)aiPriority);
+    fprintf(stderr, "Switch: %s thread priority %#x%s\n", apName, aiPriority, R_FAILED(rc) ? " refused" : "");
 }
 
 extern "C" int __wrap_pthread_create(pthread_t* pThread, const pthread_attr_t* pAttr, void* (*pfnStart)(void*),
@@ -691,6 +919,29 @@ namespace nx
 
     bool IsDocked() { return appletGetOperationMode() == AppletOperationMode_Console; }
 
+    void LogWrite(LogFile aeFile, const char* apText, unsigned long auiSize) { LogAppend(aeFile, apText, auiSize, 0); }
+
+    void LogNeverWait()
+    {
+        mutexLock(&g_kLogMutex);
+        g_hLogNoWait = threadGetCurHandle();
+        mutexUnlock(&g_kLogMutex);
+    }
+
+    void FlushLog()
+    {
+        mutexLock(&g_kLogMutex);
+        if (g_bLogRunning && threadGetCurHandle() != g_kLogThread.handle)
+        {
+            unsigned uiReq = ++g_uiLogFlushReq;
+            condvarWakeAll(&g_kLogWakeCv);
+            unsigned long long uiEnd = LogNowNs() + kLogFlushWaitNs;
+            while (g_bLogRunning && (int)(g_uiLogFlushDone - uiReq) < 0 && LogNowNs() < uiEnd)
+                condvarWaitTimeout(&g_kLogDoneCv, &g_kLogMutex, kLogPollNs);
+        }
+        mutexUnlock(&g_kLogMutex);
+    }
+
     bool TakeDockChange(bool& abDocked)
     {
         abDocked = g_bDocked;
@@ -746,7 +997,7 @@ namespace nx
             GpuClockOverride();
             EmcClockOverride();
         }
-        if (uiNow >= g_uiLastMemLog + 30)
+        if (FpsUnlock::QShowStats() && uiNow >= g_uiLastMemLog + 30)
         {
             g_uiLastMemLog = uiNow;
             LogMemory("Switch");

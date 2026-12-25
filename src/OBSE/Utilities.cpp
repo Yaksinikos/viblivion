@@ -158,8 +158,8 @@ std::string GetOblivionDirectory(void)
 		{
 			std::string	oblivionPath(oblivionPathBuf, oblivionPathLength);
 
-			// truncate at last slash
-			std::string::size_type	lastSlash = oblivionPath.rfind('\\');
+			// truncate at last path separator
+			std::string::size_type	lastSlash = oblivionPath.find_last_of("\\/");
 			if(lastSlash != std::string::npos)	// if we don't find a slash something is VERY WRONG
 			{
 				s_oblivionDirectory = oblivionPath.substr(0, lastSlash + 1);

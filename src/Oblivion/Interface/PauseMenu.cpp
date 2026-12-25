@@ -97,7 +97,7 @@ void PauseMenu::DoClick(SInt32 aiID, Tile* apTarget)
     }
     else if (aiID == 8)
     {
-        Interface::CreateMessageMenu(sReturnToMainMenu.uValue.str, ClickButtonCancel, 1, sCancel.uValue.str, sMainMenu.uValue.str, sExitGameAffirm.uValue.str, 0);
+        Interface::CreateMessageMenu(sReturnToMainMenu.uValue.str, ClickButtonCancel, 1, sCancel.uValue.str, sMainMenu.uValue.str, sExitGameAffirm.uValue.str, (const char*)0);
         DoLeave(8, apTarget);
     }
 }
@@ -176,7 +176,7 @@ void PauseMenu::Close()
     {
         if (!tes->GetInterior() && tes->GetWorldSpace()->GetDistantLODFlag(DLOD_HAS_LAND) && bDisplayLODLandINI.uValue.b)
         {
-            Interface::CreateMessageMenu(sLoadingLOD.uValue.str, 0, 0, 0, 0);
+            Interface::CreateMessageMenu(sLoadingLOD.uValue.str, 0, 0, 0, (const char*)0);
             DWORD istartTime = GetTickCount();
             while (GetTickCount() < istartTime + 1000)
             {

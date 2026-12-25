@@ -1,5 +1,6 @@
 // Music stream (see Port/Platform.h): minimp3 decodes the track on a worker into four small buffers queued on one
 // OpenAL source (about 0.4 s in flight at 44.1 kHz).
+// Reads and decodes unlocked: a slow SD read never stalls the game.
 #ifdef VIBLIVION_SDL
 
 #define MINIMP3_IMPLEMENTATION
@@ -10,6 +11,7 @@
 #include <AL/al.h>
 #include <AL/alext.h>
 #include <SDL.h>
+#include <atomic>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,11 +31,17 @@ namespace port
         short asOut[MUSIC_FRAMES * 2];
         int iRate, iChannels;
         ALuint uiSource, auiBuffers[MUSIC_BUFFERS];
-        bool bOpen, bPlaying, bPaused, bFinished;
+        ALuint auiFree[MUSIC_BUFFERS];
+        int iFree;
+        bool bOpen, bPlaying, bPaused;
+        std::atomic<bool> bFinished;
     };
     static Music s_kMusic;
     static SDL_mutex* s_pLock;
     static SDL_cond* s_pWake;
+    static SDL_cond* s_pIdle;
+    static bool s_bFilling;          // worker owns file and decoder
+    static bool s_bFillStop;         // stop after the buffer in hand
     static SDL_Thread* s_pThread;
     static bool s_bQuit;
 
@@ -78,8 +86,7 @@ namespace port
         }
     }
 
-    // Fills and queues one buffer; false at the end of the track.
-    static bool Fill(Music& m, ALuint auiBuffer)
+    static int Decode(Music& m)
     {
         int iFrames = 0;
         mp3dec_frame_info_t kInfo;
@@ -90,41 +97,106 @@ namespace port
                 break;
             iFrames += n;
         }
-        if (!iFrames)
-            return false;
+        return iFrames;
+    }
+
+    static void Queue(Music& m, ALuint auiBuffer, int aiFrames)
+    {
         alBufferData(auiBuffer, m.iChannels == 2 ? AL_FORMAT_STEREO16 : AL_FORMAT_MONO16, m.asOut,
-            iFrames * m.iChannels * (int)sizeof(short), m.iRate);
+                     aiFrames * m.iChannels * (int)sizeof(short), m.iRate);
         alSourceQueueBuffers(m.uiSource, 1, &auiBuffer);
-        return true;
     }
 
     static void StopLocked(Music& m)
     {
         alSourceStop(m.uiSource);
         alSourcei(m.uiSource, AL_BUFFER, 0);   // unqueues everything
+        alSourceRewind(m.uiSource);  // stopped would count all as played
+        m.iFree = 0;
         m.bPlaying = m.bPaused = false;
     }
 
-    // Worker: refills processed buffers, restarts after an underrun, flags the end of the track.
+    // Cuts the worker's unlocked fill short and waits for it.
+    static void WaitFill()
+    {
+        while (s_bFilling)
+        {
+            s_bFillStop = true;
+            SDL_CondWait(s_pIdle, s_pLock);
+        }
+        s_bFillStop = false;
+    }
+
+    // Lock held. False if refused: no id is written, and none is 0.
+    static bool Unqueue(Music& m, int aiCount)
+    {
+        if (aiCount > MUSIC_BUFFERS - m.iFree)
+            aiCount = MUSIC_BUFFERS - m.iFree;
+        if (aiCount <= 0)
+            return true;
+        ALuint* pIds = m.auiFree + m.iFree;
+        pIds[0] = 0;
+        alSourceUnqueueBuffers(m.uiSource, aiCount, pIds);
+        if (!pIds[0])
+            return false;
+        m.iFree += aiCount;
+        return true;
+    }
+
+    // Lock held. Rewinds a dry source so the aiFresh queued count as unplayed.
+    static void Reclaim(Music& m, int aiFresh)
+    {
+        ALint iPlayed = 0, iState = AL_STOPPED;
+        alGetSourcei(m.uiSource, AL_BUFFERS_PROCESSED, &iPlayed);  // before the state
+        alGetSourcei(m.uiSource, AL_SOURCE_STATE, &iState);
+        if (iState != AL_STOPPED)
+        {
+            Unqueue(m, iPlayed);
+            return;
+        }
+        alGetSourcei(m.uiSource, AL_BUFFERS_QUEUED, &iPlayed);
+        if (!Unqueue(m, iPlayed - aiFresh))
+        {
+            alSourcei(m.uiSource, AL_BUFFER, 0);
+            memcpy(m.auiFree, m.auiBuffers, sizeof(m.auiFree));
+            m.iFree = MUSIC_BUFFERS;
+        }
+        alSourceRewind(m.uiSource);
+    }
+
+    // Worker, lock held; drops it to decode. Only it restarts a dry source.
     static void Service(Music& m)
     {
-        ALint iProcessed = 0;
-        alGetSourcei(m.uiSource, AL_BUFFERS_PROCESSED, &iProcessed);
-        while (iProcessed-- > 0)
+        Reclaim(m, 0);
+        bool bEnd = false;
+        if (m.iFree)
         {
-            ALuint uiBuffer;
-            alSourceUnqueueBuffers(m.uiSource, 1, &uiBuffer);
-            Fill(m, uiBuffer);
+            s_bFilling = true;
+            for (int i = 0; i < MUSIC_BUFFERS && m.iFree && !bEnd && !s_bFillStop; ++i)
+            {
+                SDL_UnlockMutex(s_pLock);
+                int iFrames = Decode(m);
+                SDL_LockMutex(s_pLock);
+                if (iFrames)
+                {
+                    Queue(m, m.auiFree[--m.iFree], iFrames);
+                    Reclaim(m, 1);
+                }
+                else
+                    bEnd = true;
+            }
+            s_bFilling = false;
+            SDL_CondBroadcast(s_pIdle);
         }
         ALint iQueued = 0, iState = AL_STOPPED;
         alGetSourcei(m.uiSource, AL_BUFFERS_QUEUED, &iQueued);
         alGetSourcei(m.uiSource, AL_SOURCE_STATE, &iState);
-        if (!iQueued)
+        if (!iQueued && bEnd)
         {
             m.bPlaying = false;
-            m.bFinished = true;
+            m.bFinished.store(true);
         }
-        else if (iState != AL_PLAYING && !m.bPaused)
+        else if (iQueued && !m.bPaused && (iState == AL_INITIAL || iState == AL_PAUSED))
             alSourcePlay(m.uiSource);
         AudioCheck("music");
     }
@@ -158,6 +230,7 @@ namespace port
         AudioCheck("music init");
         s_pLock = SDL_CreateMutex();
         s_pWake = SDL_CreateCond();
+        s_pIdle = SDL_CreateCond();
         s_pThread = SDL_CreateThread(Worker, "music", 0);
     }
 
@@ -166,6 +239,7 @@ namespace port
         if (!s_pThread)
             return;
         SDL_LockMutex(s_pLock);
+        WaitFill();
         s_bQuit = true;
         Music& m = s_kMusic;
         StopLocked(m);
@@ -186,11 +260,13 @@ namespace port
         if (!s_pThread)
             return false;
         SDL_LockMutex(s_pLock);
+        WaitFill();
         Music& m = s_kMusic;
         StopLocked(m);
         if (m.pFile)
             fclose(m.pFile);
-        m.bOpen = m.bFinished = false;
+        m.bOpen = false;
+        m.bFinished.store(false);
         m.pFile = fopen(apPath, "rb");
         bool bOk = false;
         if (m.pFile)
@@ -225,16 +301,19 @@ namespace port
         if (!s_pThread)
             return false;
         SDL_LockMutex(s_pLock);
+        WaitFill();
         Music& m = s_kMusic;
         bool bOk = false;
         if (m.bOpen)
         {
             StopLocked(m);
             Rewind(m);
-            m.bFinished = false;
-            int iQueued = 0;
-            while (iQueued < MUSIC_BUFFERS && Fill(m, m.auiBuffers[iQueued]))
-                ++iQueued;
+            m.bFinished.store(false);
+            int iQueued = 0, iFrames;
+            while (iQueued < MUSIC_BUFFERS && (iFrames = Decode(m)) != 0)
+                Queue(m, m.auiBuffers[iQueued++], iFrames);
+            for (int i = iQueued; i < MUSIC_BUFFERS; ++i)
+                m.auiFree[m.iFree++] = m.auiBuffers[i];
             if (iQueued)
             {
                 m.bPlaying = true;
@@ -270,7 +349,11 @@ namespace port
         if (s_kMusic.bPlaying && s_kMusic.bPaused)
         {
             s_kMusic.bPaused = false;
-            alSourcePlay(s_kMusic.uiSource);
+            // Only from a pause: a dry source would replay old audio.
+            ALint iState = AL_INITIAL;
+            alGetSourcei(s_kMusic.uiSource, AL_SOURCE_STATE, &iState);
+            if (iState == AL_PAUSED)
+                alSourcePlay(s_kMusic.uiSource);
             SDL_CondSignal(s_pWake);
         }
         SDL_UnlockMutex(s_pLock);
@@ -281,6 +364,7 @@ namespace port
         if (!s_pThread)
             return;
         SDL_LockMutex(s_pLock);
+        WaitFill();
         StopLocked(s_kMusic);
         SDL_UnlockMutex(s_pLock);
     }
@@ -290,12 +374,14 @@ namespace port
         if (!s_pThread)
             return;
         SDL_LockMutex(s_pLock);
+        WaitFill();
         Music& m = s_kMusic;
         StopLocked(m);
         if (m.pFile)
             fclose(m.pFile);
         m.pFile = 0;
-        m.bOpen = m.bFinished = false;
+        m.bOpen = false;
+        m.bFinished.store(false);
         SDL_UnlockMutex(s_pLock);
     }
 
@@ -310,11 +396,7 @@ namespace port
     {
         if (!s_pThread)
             return false;
-        SDL_LockMutex(s_pLock);
-        bool bFinished = s_kMusic.bFinished;
-        s_kMusic.bFinished = false;
-        SDL_UnlockMutex(s_pLock);
-        return bFinished;
+        return s_kMusic.bFinished.exchange(false);
     }
 
     void* MusicHandle()
