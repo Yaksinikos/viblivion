@@ -4,6 +4,7 @@
 #if defined(_WIN32) && defined(VIBLIVION)
 
 #include "Port/Platform.h"
+#include "Port/FindOverlay.h"
 #include "Port/PortLog.h"
 
 #include <windows.h>
