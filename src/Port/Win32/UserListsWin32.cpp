@@ -459,7 +459,9 @@ void SetModList(const char* apIniPath)
 {
     g_kUserDir = DirOf(apIniPath && *apIniPath ? apIniPath : "Oblivion.ini");
     g_kDataRoot = TrimSeparator(FullPath("Data"));
-    std::vector<std::string> kLayers = ModLayers(JoinPath(g_kUserDir, "Oblivion.ini"));
+    // The caller names the INI the game actually read; hardcoding "Oblivion.ini" would miss a mod list held in a
+    // differently named profile INI. Modlist.ini beside it still wins inside ModNames.
+    std::vector<std::string> kLayers = ModLayers(apIniPath && *apIniPath ? apIniPath : "Oblivion.ini");
     {
         std::unique_lock<std::shared_timed_mutex> kLock(g_kLayerLock);
         g_kModLayers = kLayers;
