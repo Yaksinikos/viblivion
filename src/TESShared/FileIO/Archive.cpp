@@ -716,7 +716,13 @@ bool ArchiveManager::OpenMasterArchives()
             strcpy(pPlugArchivePath, "Data\\");
             strcat(pPlugArchivePath, pPlugName);
             struct _finddata64i32_t findData;
+#ifdef VIBLIVION
+            // An archive may ship inside a mod folder next to the plugin it belongs to, and the port closes the
+            // search handle the retail loop was leaving open.
+            intptr_t hFile = port::FindFirstFileModI64(pPlugArchivePath, &findData);
+#else
             intptr_t hFile = _findfirst64i32(pPlugArchivePath, &findData);
+#endif
             if (hFile == -1)
                 continue;
             do
@@ -726,7 +732,12 @@ bool ArchiveManager::OpenMasterArchives()
                 strcat(pstring, ", ");
                 strcat(pstring, findData.name);
             }
+#ifdef VIBLIVION
+            while (port::FindNextFileModI64(hFile, &findData) == 0);
+            port::FindCloseModI64(hFile);
+#else
             while (_findnext64i32(hFile, &findData) == 0);
+#endif
 #endif
         }
     }
