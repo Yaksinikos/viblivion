@@ -118,9 +118,11 @@ static std::string FullPath(const std::string& akPath)
         // sdmc:/ is an absolute path on Switch; Windows cannot resolve it, so keep it verbatim.
     if (StartsWithNoCase(kPath.c_str(), "sdmc:"))
         return kPath;
-    char acBuffer[MAX_PATH];
-    DWORD uiLength = GetFullPathNameA(kPath.c_str(), MAX_PATH, acBuffer, NULL);
-    if (!uiLength || uiLength >= MAX_PATH)
+    // The resolver hands out paths up to 2048 characters, so a full path longer than the old MAX_PATH must survive
+    // here instead of being thrown away by truncation.
+    char acBuffer[2048];
+    DWORD uiLength = GetFullPathNameA(kPath.c_str(), sizeof(acBuffer), acBuffer, NULL);
+    if (!uiLength || uiLength >= sizeof(acBuffer))
         return kPath;
     return std::string(acBuffer, uiLength);
 }
