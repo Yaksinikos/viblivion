@@ -1,5 +1,6 @@
 // Movie playback on FFmpeg (see MovieDecoder.h).
 #include "Port/MovieDecoder.h"
+#include "Port/Platform.h"
 extern "C"
 {
 #include <libavcodec/avcodec.h>
@@ -412,8 +413,9 @@ void MovieDecoder::Impl::AppendPcm(const AVFrame* apFrame)
 MovieDecoder* MovieDecoder::Open(const char* apPath, MovieSinkFactory apSinkFactory, void* apSinkContext)
 {
     std::string kPath(apPath);
-#ifndef _WIN32
-    kPath = port::ResolvePathTemp(apPath);   // slashes and on-disk case
+    // Mod folders may hold the movie; on POSIX the resolver also applies slashes and the on-disk case.
+#ifdef VIBLIVION
+    kPath = port::ResolveReadPathTemp(apPath);
 #endif
     av_log_set_level(AV_LOG_ERROR);
     Impl* p = new Impl;
