@@ -28,6 +28,10 @@ namespace
 static std::string g_kUserDir;
 static std::string g_kDataRoot;
 static std::vector<std::string> g_kModLayers;
+// Lowercased copies: every lookup compares a path against the fixed side many times, and the copies keep that
+// side from being lowered again per call. They follow the originals wherever those are assigned.
+static std::string g_kDataRootLow;
+static std::vector<std::string> g_kModLayersLow;
 static std::shared_timed_mutex g_kLayerLock;
 static std::unordered_map<std::string, std::string> g_kLayerHits;
 
@@ -302,10 +306,11 @@ static std::vector<std::string> ModLayers(const std::string& akIniPath)
 static bool UnderLayer(const std::string& akPath)
 {
     std::string kPath = Lower(akPath);
-    for (size_t i = 0; i < g_kModLayers.size(); i++)
+    for (size_t i = 0; i < g_kModLayersLow.size(); i++)
     {
-        std::string kLayer = Lower(g_kModLayers[i]);
-        if (kPath == kLayer || kPath.compare(0, kLayer.size() + 1, kLayer + "\\") == 0)
+        const std::string& kLayer = g_kModLayersLow[i];
+        if (kPath == kLayer || (kPath.size() > kLayer.size() && kPath[kLayer.size()] == '\\' &&
+                                kPath.compare(0, kLayer.size(), kLayer) == 0))
             return true;
     }
     return false;
@@ -313,14 +318,13 @@ static bool UnderLayer(const std::string& akPath)
 
 static bool DataRemainder(const std::string& akPath, std::string& akRemainder)
 {
-    std::string kRoot = Lower(g_kDataRoot);
-    if (kRoot.empty())
+    if (g_kDataRootLow.empty())
         return false;
     std::string kPath = Lower(akPath);
-    std::string kPrefix = kRoot + "\\";
-    if (kPath.size() <= kPrefix.size() || kPath.compare(0, kPrefix.size(), kPrefix) != 0)
+    size_t uiRoot = g_kDataRootLow.size();
+    if (kPath.size() <= uiRoot + 1 || kPath[uiRoot] != '\\' || kPath.compare(0, uiRoot, g_kDataRootLow) != 0)
         return false;
-    akRemainder = akPath.substr(kPrefix.size());
+    akRemainder = akPath.substr(uiRoot + 1);
     return !akRemainder.empty();
 }
 
@@ -416,19 +420,18 @@ static bool ListFindMatches(const std::string& akDir, const std::string& akPatte
     // The part of a search folder below Data; empty when the folder is Data itself.
 static bool FindRemainder(const std::string& akDir, std::string& akRemainder)
 {
-    std::string kRoot = Lower(g_kDataRoot);
-    if (kRoot.empty())
+    if (g_kDataRootLow.empty())
         return false;
     std::string kPath = Lower(akDir);
-    if (kPath == kRoot)
+    if (kPath == g_kDataRootLow)
     {
         akRemainder.clear();
         return true;
     }
-    std::string kPrefix = kRoot + "\\";
-    if (kPath.compare(0, kPrefix.size(), kPrefix) != 0)
+    size_t uiRoot = g_kDataRootLow.size();
+    if (kPath.size() <= uiRoot || kPath[uiRoot] != '\\' || kPath.compare(0, uiRoot, g_kDataRootLow) != 0)
         return false;
-    akRemainder = akDir.substr(kPrefix.size());
+    akRemainder = akDir.substr(uiRoot + 1);
     return true;
 }
 
@@ -465,8 +468,12 @@ void SetModList(const char* apIniPath)
     {
         std::unique_lock<std::shared_timed_mutex> kLock(g_kLayerLock);
         g_kModLayers = kLayers;
+        g_kModLayersLow.clear();
+        for (size_t i = 0; i < g_kModLayers.size(); i++)
+            g_kModLayersLow.push_back(Lower(g_kModLayers[i]));
         g_kLayerHits.clear();
     }
+    g_kDataRootLow = Lower(g_kDataRoot);
     PortLog("mods: %u Windows mod folder(s) enabled\n", (UInt32)g_kModLayers.size());
 }
 
@@ -476,7 +483,7 @@ bool IsModLayerFile(const char* apPath)
         return false;
     std::string kPath = FullPath(apPath);
     std::string kRead = ResolveReadString(kPath.c_str());
-    return Lower(kRead) != Lower(kPath);
+    return !KeyMatch(kRead.c_str(), kPath.c_str());
 }
 
 bool HasModLayers() { return !g_kModLayers.empty(); }
