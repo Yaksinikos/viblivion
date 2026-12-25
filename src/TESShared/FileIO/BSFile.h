@@ -5,6 +5,9 @@
 #include "Gamebryo2.0/CORELIBS/NiSystem/NiFile.h"
 #include <io.h>
 #include "Port/Win32.h"
+#ifdef VIBLIVION
+#include "Port/Platform.h"
+#endif
 #ifdef XENON
 struct _XCONTENT_DATA;
 #endif
@@ -186,7 +189,12 @@ extern UInt32 uiTESStandardBufferSize;
 // FUNCTION PC1.2.1 INLINEE XB1.2.1 ? PC1.2 INLINEE PC1.1 INLINEE PC1.0 INLINEE XB1.0 ?.
 inline bool BSFile::Exist()
 {
+#ifdef VIBLIVION
+    // A loose file may live inside a mod folder, which the raw access would miss on Windows.
+    return port::AccessReadFile(pFileName, 0) != -1;
+#else
     return _access(pFileName, 0) != -1;
+#endif
 }
 
 #endif
