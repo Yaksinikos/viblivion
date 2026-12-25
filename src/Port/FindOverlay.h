@@ -4,18 +4,20 @@
 #define PORT_FINDOVERLAY_H
 #ifdef VIBLIVION
 
-#if defined(_WIN32)
-#include <windows.h>
-#include <io.h>  // _finddata64i32_t: without it the declarations below would declare that tag inside namespace port
-#include <stdint.h>  // intptr_t, which the CRT form of the find handle is typed as
+// A header declares the types it uses: on POSIX they come from the Win32 shims, elsewhere from the platform.
+#ifdef _WIN32
+#include <windows.h>    // HANDLE, WIN32_FIND_DATAA, LPWIN32_FIND_DATAA
+#include <stdint.h>     // intptr_t
+#include <io.h>         // struct _finddata64i32_t
 #else
-#include "Port/Win32Compat.h"  // HANDLE, WIN32_FIND_DATAA and _finddata64i32_t from the POSIX shims
+#include "Port/Win32Compat.h"  // HANDLE, WIN32_FIND_DATAA, intptr_t and _finddata64i32_t from the POSIX shims
 #endif
 
 namespace port
 {
     // Drop-in replacements for the Win32/CRT find calls at Data asset listing sites. Each FindFirst/FindNext needs
     // its matching FindClose from here. A search outside Data and its mod folders is listed without an overlay.
+    // FilesPosix.cpp merges the listings on POSIX, UserListsWin32.cpp on Windows.
 HANDLE FindFirstFileModA(const char* apFileName, LPWIN32_FIND_DATAA apFindFileData);
 BOOL FindNextFileModA(HANDLE aFindFile, LPWIN32_FIND_DATAA apFindFileData);
 BOOL FindCloseMod(HANDLE aFindFile);

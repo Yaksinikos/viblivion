@@ -477,53 +477,7 @@ bool IsModLayerFile(const char* apPath)
     return Lower(kRead) != Lower(kPath);
 }
 
-// A mod folder stands in for Data, so a file the layers did not answer with is either in a folder the list does not
-// switch on, or loose under the mods root. Both are only ever the case after a miss, so this runs once per name nobody
-// can read, and it reports instead of opening: an unswitched mod is unswitched.
-bool FindModFileOutsideLayers(const char* apName, char* acFolder, UInt32 auiSize)
-{
-    if (!apName || !*apName || !acFolder || auiSize == 0)
-        return false;
-    acFolder[0] = 0;
-
-    // the name relative to the mods root, without a Data prefix and with the separators of this side
-    const char* pRest = apName;
-    if (StartsWithNoCase(pRest, "Data\\") || StartsWithNoCase(pRest, "Data/"))
-        pRest += 5;
-    std::string kRest = Backslashes(pRest);
-    while (!kRest.empty() && (kRest[0] == '\\' || kRest[0] == '/'))
-        kRest.erase(0, 1);
-    if (kRest.empty())
-        return false;
-
-    const char* pRoot = getenv("VIBLIVION_MODS");
-    std::string kRoot = FullPath(pRoot && *pRoot ? pRoot : "Mods");
-
-    WIN32_FIND_DATAA kData;
-    HANDLE hRoot = FindFirstFileA(JoinPath(kRoot, "*").c_str(), &kData);
-    if (hRoot == INVALID_HANDLE_VALUE)
-        return false;
-    bool bLoose = false;
-    do
-    {
-        if (kData.cFileName[0] == '.')
-            continue;
-        if (kData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-        {
-            std::string kTry = JoinPath(JoinPath(kRoot, kData.cFileName), kRest);
-            if (GetFileAttributesA(kTry.c_str()) != INVALID_FILE_ATTRIBUTES)
-            {
-                snprintf(acFolder, auiSize, "%s", kData.cFileName);
-                FindClose(hRoot);
-                return true;
-            }
-        }
-        else if (KeyMatch(kData.cFileName, kRest.c_str()))
-            bLoose = true;  // under the mods root, where a mod folder, not the root, stands in for Data
-    } while (FindNextFileA(hRoot, &kData));
-    FindClose(hRoot);
-    return bLoose;
-}
+bool HasModLayers() { return !g_kModLayers.empty(); }
 
 const char* ResolveReadPathTemp(const char* apPath)
 {

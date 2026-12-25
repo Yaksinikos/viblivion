@@ -4,10 +4,10 @@
 #define PORT_PLATFORM_H
 
 #include "Types.h"
-
-#if defined(_WIN32)
-#include <stdio.h>
-#include <sys/stat.h>
+#include <stdio.h>      // FILE: the read helpers below return it
+#include <sys/stat.h>   // struct _stat: without the platform's own, the declarations below declare a port::_stat
+#ifdef _WIN32
+#include <io.h>         // _access for the same helpers
 #endif
 
 namespace port
@@ -20,14 +20,17 @@ namespace port
     inline void PumpLoadWindowEvents() {}
 #endif
 
-#ifdef _WIN32
-    // Mod folders layer over Data for reads; the last listed folder wins. Call after the INI is read.
+#ifdef VIBLIVION
+    // The mod folder overlay: the listed folders layer over Data for reads, the last one wins, writes keep going to
+    // Data. FilesPosix.cpp answers on POSIX, UserListsWin32.cpp on Windows; gated as its call sites are.
+    // Reads the [Mods] Mod= lines of an INI file, each naming one mod folder: the last one overrides the
+    // earlier ones and all of them, and loose Data files, override the archive files. Call after the INI is read.
     void SetModList(const char* apIniPath);
-    // Whether a file the game asks for is provided by one of those folders.
+    // Whether a file the game asks for exists in one of those folders.
     bool IsModLayerFile(const char* apPath);
-    // Where the mods tree holds a file the layers did not answer with: the mod folder that holds it, or an empty name
-    // when it lies loose under the mods root. A start-up report about a list the game cannot use; it reads nothing.
-    bool FindModFileOutsideLayers(const char* apName, char* acFolder, UInt32 auiSize);
+    // Whether any folder is listed at all. The places that skip loose-file lookup when bInvalidateOlderFiles is off
+    // ask this first: a listed folder overrides the archives whatever that INI value says.
+    bool HasModLayers();
     // The path a read should use: a mod folder's file when there is one, else the original path.
     const char* ResolveReadPathTemp(const char* apPath);
     // The path of a list file beside the Oblivion.ini SetModList was given; false when there is no such file.
@@ -35,20 +38,20 @@ namespace port
     // One section of such a file, in line order, as a double null terminated list: the values of its apKey lines,
     // or, with no key, its lines that are not assignments. Returns the bytes written, zero when nothing is listed.
     UInt32 ReadUserList(const char* apSection, const char* apKey, char* acOut, UInt32 auiSize, const char* apPath);
+#endif
+
+#ifdef VIBLIVION
+    // Whether a name already says where it lives: a leading separator, a UNC pair, or a volume label ("C:",
+    // "sdmc:"). A caller that looks below Data has to leave such a name as it is. FilesPosix.cpp answers with the
+    // rule it resolves paths by; on Windows this is the shell's own.
+#ifdef _WIN32
+    inline bool IsAbsolutePath(const char* apPath)
+    {
+        return apPath && (apPath[0] == '\\' || apPath[0] == '/' || (apPath[0] && apPath[1] == ':'));
+    }
 #else
-    // Reads the [Mods] Mod= lines of an INI file, each naming one mod folder: the last one overrides the
-    // earlier ones and all of them, and loose Data files, override the archive files. Call after the INI is read.
-    void SetModList(const char* apIniPath);
-    // Whether a file the game asks for exists in one of those folders.
-    bool IsModLayerFile(const char* apPath);
-    // Where the mods tree holds a file the layers did not answer with: the mod folder that holds it, or an empty name
-    // when it lies loose under the mods root. A start-up report about a list the game cannot use; it reads nothing.
-    bool FindModFileOutsideLayers(const char* apName, char* acFolder, UInt32 auiSize);
-    // The path of a list file beside the Oblivion.ini SetModList was given; false when there is no such file.
-    bool UserFilePath(const char* apName, char* acPath, UInt32 auiSize);
-    // One section of such a file, in line order, as a double null terminated list: the values of its apKey lines,
-    // or, with no key, its lines that are not assignments. Returns the bytes written, zero when nothing is listed.
-    UInt32 ReadUserList(const char* apSection, const char* apKey, char* acOut, UInt32 auiSize, const char* apPath);
+    bool IsAbsolutePath(const char* apPath);
+#endif
 #endif
 
 #ifdef VIBLIVION

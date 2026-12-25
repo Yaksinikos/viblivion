@@ -53,27 +53,34 @@ namespace
     std::string* g_pDataRoot;   // resolved Data folder; set once at startup
     std::string* g_pDataRootAbs;   // the same folder with the working directory in front; see IndexDataFolder
 
+    // Whether a resolved path is this root folder or a folder below it, ignoring case: Resolve keeps a name as
+    // given once a folder is missing, so one folder reaches the callers in more than one spelling.
+    static bool AtOrBelow(const std::string& akPath, const std::string& arRoot)
+    {
+        return akPath.size() >= arRoot.size() && !strncasecmp(akPath.c_str(), arRoot.c_str(), arRoot.size()) &&
+               (akPath.size() == arRoot.size() || akPath[arRoot.size()] == '/');
+    }
+
     // Data is read-only while the game runs (writes through this layer update the cache): a folder listed once is
-    // never re-listed, so misses cost no stat.
+    // never re-listed, so misses cost no stat. The absolute root counts too, see IndexDataFolder.
     bool UnderData(const std::string& akDir)
     {
         if (!g_pDataRoot)
             return false;
-        const std::string& r = *g_pDataRoot;
-        return akDir.size() >= r.size() && !akDir.compare(0, r.size(), r) && (akDir.size() == r.size() || akDir[r.size()] == '/');
+        return AtOrBelow(akDir, *g_pDataRoot) || (g_pDataRootAbs && AtOrBelow(akDir, *g_pDataRootAbs));
     }
 
     // Mod layers: one folder per mod, read through the Data folder they override (SetModList). The list is in
     // config order, so index 0 is the lowest priority and the last entry wins.
     std::vector<std::string> g_kModLayers;
     std::unordered_map<std::string, std::string>* g_pLayerHits;   // resolved path -> layer file, empty for none
+    const size_t kMaxLayerHits = 200000;   // the game's loose-file cache is the same order: answers stop being kept
 
     // A folder below a mod layer; the layers hold no writes and are listed as little as Data is (UnderData).
     bool UnderLayer(const std::string& akDir)
     {
         for (const std::string& r : g_kModLayers)
-            if (akDir.size() >= r.size() && !strncasecmp(akDir.c_str(), r.c_str(), r.size()) &&
-                (akDir.size() == r.size() || akDir[r.size()] == '/'))
+            if (AtOrBelow(akDir, r))
                 return true;
         return false;
     }
@@ -81,8 +88,7 @@ namespace
     // The part of a resolved path below one Data root, or null when it is not below it.
     static const char* BelowRoot(const std::string& akPath, const std::string& arRoot)
     {
-        if (akPath.size() <= arRoot.size() + 1 || strncasecmp(akPath.c_str(), arRoot.c_str(), arRoot.size()) ||
-            akPath[arRoot.size()] != '/')
+        if (akPath.size() <= arRoot.size() + 1 || !AtOrBelow(akPath, arRoot))
             return 0;
         return akPath.c_str() + arRoot.size() + 1;
     }
@@ -212,15 +218,37 @@ namespace
             it->second.kNames.erase(kLow);
     }
 
-    std::string Resolve(const char* apPath)
+    // A leading volume label as paths written on that device carry it ("C:", "sdmc:"): a letter, up to seven more
+    // alphanumerics, then a colon that ends the label - a separator or the end of the name follows it. The length of
+    // such a label, or 0 when the name has none, which is what a mod folder named "DLC: Knights" must keep.
+    static size_t LabelLength(const char* apPath)
+    {
+        if (!apPath || !isalpha((unsigned char)apPath[0]))
+            return 0;
+        size_t i = 1;
+        while (i < 8 && apPath[i] && isalnum((unsigned char)apPath[i]))
+            i++;
+        if (apPath[i] != ':')
+            return 0;
+        const char cNext = apPath[i + 1];
+        return cNext == 0 || cNext == '/' || cNext == '\\' ? i + 1 : 0;
+    }
+
+    // The name with every folder and file spelled as the disk spells it. abFound, when given, says the whole name was
+    // found: a caller that only asks whether something is there needs no stat after this, which on the Switch's SD
+    // card costs a round trip per mod folder.
+    std::string Resolve(const char* apPath, bool* pbFound = 0)
     {
         std::string kIn(apPath);
         for (char& c : kIn)
             if (c == '\\')
                 c = '/';
-        // Drive letters ("C:/...") only reach here from data written on Windows; drop them.
-        if (kIn.size() >= 2 && kIn[1] == ':' && isalpha((unsigned char)kIn[0]))
-            kIn.erase(0, 2);
+        // Volume labels only reach here from data written on that device; drop the label, keep the rest. Switch
+        // names its root "sdmc:", so a single letter would leave the label as a folder of its own, and a path that
+        // starts with one is no longer matched against the Data folder or found by its real casing.
+        size_t uiLabel = LabelLength(kIn.c_str());
+        if (uiLabel)
+            kIn.erase(0, uiLabel);
         std::string kOut;
         size_t i = 0;
         if (!kIn.empty() && kIn[0] == '/')
@@ -258,21 +286,25 @@ namespace
         }
         if (kOut.empty())
             kOut = ".";
+        if (pbFound)
+            *pbFound = !bMissing && kOut != ".";  // an empty name is the working folder, not a found file
         return kOut;
     }
 
-    // The layer folder standing in for a resolved Data folder, or empty. abFolder asks for a folder: a file of the
-    // same name does not hide a folder in the layers below it.
-    std::string LayerPath(const std::string& akPath, bool abFolder)
+    // The layer file standing in for a resolved Data path, or empty when no layer has that name. A folder ask is
+    // LayerFolderAt's, not this one's.
+    std::string LayerPath(const std::string& akPath)
     {
         const char* pRest = DataRemainder(akPath);
         if (!pRest)
             return std::string();
         for (size_t i = g_kModLayers.size(); i-- > 0;)
         {
-            std::string kTried = Resolve((g_kModLayers[i] + "/" + pRest).c_str());   // the casing on disk
-            struct stat s;
-            if (!stat(kTried.c_str(), &s) && (abFolder ? S_ISDIR(s.st_mode) : true))
+            // The resolver spells the name as the disk spells it, and it says whether every part was there: a name
+            // no layer holds is answered from the folder listing it already needed, not by another stat per layer.
+            bool bFound = false;
+            std::string kTried = Resolve((g_kModLayers[i] + "/" + pRest).c_str(), &bFound);
+            if (bFound)
                 return kTried;
         }
         return std::string();
@@ -297,29 +329,45 @@ namespace
         return k;
     }
 
-    // Read path with the mod layers in front of the Data folder: the file a layer has, else the resolved path.
-    std::string ResolveRead(const char* apPath)
+    // The layer file that stands in for a resolved Data path, empty when no layer has it. Cached by the lowercased
+    // name; a caller that already resolved the path asks once, the resolver and the layer test alike.
+    std::string LayerHit(const std::string& akPath)
     {
-        std::string kPath = Resolve(apPath);
-        if (g_kModLayers.empty() || UnderLayer(kPath))
-            return kPath;
-        const std::string kKey = LowerKey(kPath);  // normalize case to avoid duplicate cache misses/scans
+        // Only a name below Data can stand in for a layer file; remembering the others would grow with every save,
+        // log and config name the game opens.
+        if (UnderLayer(akPath) || !DataRemainder(akPath))
+            return std::string();
+        const std::string kKey = LowerKey(akPath);  // normalize case to avoid duplicate cache misses/scans
         {
             std::shared_lock<std::shared_timed_mutex> l(g_kCacheLock);
             if (g_pLayerHits)
             {
                 auto it = g_pLayerHits->find(kKey);
                 if (it != g_pLayerHits->end())
-                    return it->second.empty() ? kPath : it->second;
+                    return it->second;
             }
         }
-        std::string kHit = LayerPath(kPath, false);
+        std::string kHit = LayerPath(akPath);
         std::unique_lock<std::shared_timed_mutex> l(g_kCacheLock);
         if (!g_pLayerHits)
             g_pLayerHits = new std::unordered_map<std::string, std::string>;
-        (*g_pLayerHits)[kKey] = kHit;
-        return kHit.empty() ? kPath : kHit;
+        if (g_pLayerHits->size() < kMaxLayerHits)
+            g_pLayerHits->insert(std::make_pair(kKey, kHit));  // the first answer wins, no key is rewritten
+        return kHit;
     }
+
+    // The resolved path a read should use: the layer file when one holds the name, else the path itself. Callers
+    // hand a path Resolve() answered, so the layers are consulted without resolving the name a second time.
+    std::string ReadFrom(const std::string& akPath)
+    {
+        if (g_kModLayers.empty())
+            return akPath;
+        std::string kHit = LayerHit(akPath);
+        return kHit.empty() ? akPath : kHit;
+    }
+
+    // Read path with the mod layers in front of the Data folder: the file a layer has, else the resolved path.
+    std::string ResolveRead(const char* apPath) { return ReadFrom(Resolve(apPath)); }
 }
 
 namespace port
@@ -357,14 +405,20 @@ namespace port
         return p;
     }
 
+    bool HasModLayers() { return !g_kModLayers.empty(); }
+
+    // The rules Resolve reads a name by: a rooted path, a UNC pair, or a volume label ("C:", "sdmc:").
+    bool IsAbsolutePath(const char* apPath)
+    {
+        return apPath && (apPath[0] == '/' || (apPath[0] == '\\' && apPath[1] == '\\') || LabelLength(apPath) != 0);
+    }
+
     bool IsModLayerFile(const char* apPath)
     {
         if (!apPath || g_kModLayers.empty())
             return false;
-        // Use the same cached read-resolution as file opens to avoid per-call layer stat scans (hot on Switch SD).
-        std::string kResolved = Resolve(apPath);
-        std::string kRead = ResolveRead(apPath);
-        return !kRead.empty() && kRead != kResolved;
+        // The same cached answer a file open uses, so a lookup that goes on to open the file resolves the name once.
+        return !LayerHit(Resolve(apPath)).empty();
     }
 
     FILE* OpenReadFile(const char* apPath, const char* apMode) { return OpenFile(apPath, apMode); }
@@ -411,9 +465,9 @@ namespace port
             return;
         g_pDataRoot = new std::string(Resolve("Data"));
         // Data is also named absolutely: the Switch build runs from sdmc:/switch/oblivion and asks for its files
-        // that way, and an absolute -Data works on every platform. Resolve leaves such a name as it is, so the
-        // layers are matched against the same folder with the working directory in front. Without it an absolute
-        // path is never below Data, and the mod folders are skipped for it.
+        // that way, and an absolute -Data works on every platform. Resolve drops the label and keeps the folder it
+        // names, so the layers are matched against the same folder with the working directory in front. Without it
+        // an absolute path is never below Data, and the mod folders are skipped for it.
         char acCwd[4096];
         if (!g_pDataRoot->empty() && (*g_pDataRoot)[0] != '/' && getcwd(acCwd, sizeof(acCwd)))
         {
@@ -1445,13 +1499,15 @@ namespace
         return true;
     }
 
-    // Caller holds g_kIniLock.
-    IniFile* LoadIni(const std::string& akPath)
+    // Caller holds g_kIniLock. abReadLayers takes the file from a mod folder when one holds it; the write path passes
+    // false so an edited INI keeps the settings of the file it saves to.
+    IniFile* LoadIni(const std::string& akPath, bool abReadLayers = true)
     {
         if (!g_pInis)
             g_pInis = new std::unordered_map<std::string, IniFile>;
+        const std::string kFrom = abReadLayers ? ReadFrom(akPath) : akPath;
         struct stat s;
-        bool bExists = !stat(akPath.c_str(), &s);
+        bool bExists = !stat(kFrom.c_str(), &s);
         auto it = g_pInis->find(akPath);
         if (it != g_pInis->end() && it->second.bMemory)
             return &it->second;
@@ -1475,7 +1531,7 @@ namespace
         {
             f.kMtime = s.st_mtim;
             f.iSize = s.st_size;
-            if (FILE* p = __real_fopen(akPath.c_str(), "rb"))
+            if (FILE* p = __real_fopen(kFrom.c_str(), "rb"))
             {
                 std::string kLine;
                 int c;
@@ -1808,10 +1864,13 @@ void SetModList(const char* apIniPath)
         // Bare name (no separator) is a folder below the mods root. Absolute paths (/, X:\, \\, sdmc:/) are
         // used as-is. Relative paths containing separators are treated as mod-root-relative (portable modlists).
         std::string kDir = kName;
-        const bool bAbs = (!kDir.empty() && (kDir[0] == '/' || kDir[0] == '\\')) ||
-                          (kDir.size() > 1 && kDir[1] == ':') ||
-                          (kDir.size() > 6 && (!strncasecmp(kDir.c_str(), "sdmc:/", 6)));
-        const bool bHasSep = strpbrk(kDir.c_str(), "/\\") != 0;
+        // The list is written on any platform, so decide after the separators are the ones Resolve uses: an entry
+        // spelled "sdmc:\Data\mods\foo" is as absolute as "sdmc:/Data/mods/foo", and Resolve would drop its label.
+        for (char& c : kDir)
+            if (c == '\\')
+                c = '/';
+        const bool bAbs = (!kDir.empty() && kDir[0] == '/') || LabelLength(kDir.c_str()) != 0;
+        const bool bHasSep = kDir.find('/') != std::string::npos;
         if (!bAbs)
         {
             // "~" expands to home for convenience.
@@ -1871,60 +1930,6 @@ void SetModList(const char* apIniPath)
         PortLog("  %d: %s\n", (int)(i + 1), g_kModLayers[i].c_str());
 }
 
-// A mod folder stands in for Data, so a file the layers did not answer with is either in a folder the list does not
-// switch on, or where no mod folder is: loose under the mods root. Both are only ever the case after a miss, so the
-// scan runs once per name nobody can read, and it reports instead of opening: an unswitched mod is unswitched.
-bool FindModFileOutsideLayers(const char* apName, char* acFolder, UInt32 auiSize)
-{
-    if (!apName || !*apName || !acFolder || auiSize == 0)
-        return false;
-
-    // the name relative to the mods root, without a Data prefix and with the separators of this side
-    char acRest[0x104];
-    size_t uiFrom = (!_strnicmp(apName, "Data\\", 5) || !_strnicmp(apName, "Data/", 5)) ? 5 : 0;
-    size_t uiLen = 0;
-    for (; apName[uiFrom + uiLen] && uiLen + 1 < sizeof(acRest); ++uiLen)
-        acRest[uiLen] = apName[uiFrom + uiLen] == '\\' ? '/' : apName[uiFrom + uiLen];
-    acRest[uiLen] = 0;
-    if (!*acRest)
-        return false;
-
-    const char* pRoot = getenv("VIBLIVION_MODS");
-    if (!pRoot || !*pRoot)
-        pRoot = "Mods";  // beside Data, in the folder the game runs from
-    std::string kRoot = Resolve(pRoot);
-
-    acFolder[0] = 0;
-    DIR* pDir = opendir(kRoot.c_str());
-    if (!pDir)
-        return false;
-    bool bLoose = false;
-    char acTry[0x400];
-    while (dirent* pEntry = readdir(pDir))
-    {
-        if (pEntry->d_name[0] == '.')
-            continue;
-        struct stat kStat;
-        snprintf(acTry, sizeof(acTry), "%s/%s", kRoot.c_str(), pEntry->d_name);
-        if (stat(acTry, &kStat) != 0)
-            continue;
-        if (S_ISDIR(kStat.st_mode))
-        {
-            snprintf(acTry, sizeof(acTry), "%s/%s/%s", kRoot.c_str(), pEntry->d_name, acRest);
-            if (access(acTry, F_OK) != -1)
-            {
-                snprintf(acFolder, auiSize, "%s", pEntry->d_name);
-                closedir(pDir);
-                return true;
-            }
-        }
-        else if (!strcasecmp(pEntry->d_name, acRest))
-            bLoose = true;
-    }
-    closedir(pDir);
-    return bLoose;
-}
-
     void FlushIniWrites()
     {
         if (!g_bIniDirty.exchange(false))
@@ -1951,7 +1956,7 @@ BOOL WritePrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpStr
     std::lock_guard<std::mutex> l(g_kIniLock);
     if (SessionValue(lpAppName, lpKeyName))
         return TRUE;   // a session override stays out of the file
-    IniFile* f = LoadIni(kPath);
+    IniFile* f = LoadIni(kPath, false);  // edited and saved back: not the mod folder's copy
     std::vector<std::string>& v = f->kLines;
     int iSection = -1, iEnd = (int)v.size();
     for (int i = 0; i < (int)v.size(); ++i)

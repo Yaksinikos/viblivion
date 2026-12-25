@@ -37,6 +37,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "TESShared/FileIO/Archive.h"
+#include "TESShared/FileIO/FileFinder.h"
 #include "TESShared/RegionSystem/TESRegion.h"
 #include "TESShared/Settings/Setting.h"
 #include "TESShared/TESModel.h"
@@ -287,15 +288,17 @@ ArchiveFile* Archive::GetFileByFileEntry(BSFileEntry* apFileEntry, UInt32 aiBuff
     return result;
 }
 
-#ifdef VIBLIVION
-int LooseFileExists(const char* apPath);  // FileFinder.cpp
-#endif
-
 // Name & args & locals src: OR PDB.
 // FUNCTION PC1.2.1 0x0042C1D0 XB1.2.1 0x82144CB8 PC1.2 0x0042BF70 PC1.1 0x0042A690 PC1.0 0x0042A7E0 XB1.0 ?.
 bool Archive::CheckInvalidateFile(BSFileEntry* apFile, const char* apFileName)
 {
+#ifdef VIBLIVION
+    // Mod folders override the archives whatever bInvalidateOlderFiles says, so the check has to run when the game
+    // has layers even if loose file time stamps are switched off. Without layers the retail rule stands.
+    if ((ArchiveManager::bInvalidateOlderFiles.uValue.b || port::HasModLayers()) && !apFile->GetCheckedFileFlag())
+#else
     if (ArchiveManager::bInvalidateOlderFiles.uValue.b && !apFile->GetCheckedFileFlag())
+#endif
     {
         if (apFileName)
         {
@@ -329,8 +332,15 @@ bool Archive::CheckInvalidateFile(BSFileEntry* apFile, const char* apFileName)
                 apFile->iOffset &= 0x80000000;
                 return true;
             }
+#ifdef VIBLIVION
+            // A lookup by hash alone (apFileName = 0, from the plugin loads) checks nothing, so it must not mark
+            // the entry checked: the later lookup that knows the name is the one that can lose a mod folder file.
+            apFile->SetCheckedFileFlag(true);
+        }
+#else
         }
         apFile->SetCheckedFileFlag(true);
+#endif
     }
     return false;
 }
@@ -2062,12 +2072,29 @@ UInt32 Archive::FindNewerAndInvalidate()
 #else
             FindClose(handle);
 #endif
+            // Only an archive that answered the find has a file time to compare against; on the branch above the
+            // walker would be handed an uninitialized one.
+            InvalidateOlderFilesByPath(sLocalMasterPath.uValue.str, "",
+                &findData.ftLastWriteTime);
         }
-        InvalidateOlderFilesByPath(sLocalMasterPath.uValue.str, "",
-            &findData.ftLastWriteTime);
     }
     return inumInvalidated;
 }
+
+#ifdef VIBLIVION
+// Whether a name in the walk below comes from a mod folder. Such a file replaces the archive's copy whatever its
+// time stamp: the listing the walk runs on already hides the game's own copy of a name a mod supplies.
+static bool FileInModLayer(const char* apBasePath, const char* apPath, const char* apName)
+{
+    if (!port::HasModLayers())
+        return false;
+    char preload[260];
+    strcpy(preload, apBasePath);
+    strcat(preload, apPath);
+    strcat(preload, apName);
+    return port::IsModLayerFile(preload);
+}
+#endif
 
 // Name & args & locals src: OR PDB.
 // FUNCTION PC1.2.1 0x0042D2A0 XB1.2.1 0x82144890 PC1.2 0x0042D040 PC1.1 0x0042BB20 PC1.0 0x0042BB90 XB1.0 ?.
@@ -2112,7 +2139,12 @@ UInt32 Archive::InvalidateOlderFilesByPath(const char* apBasePath,
                 ppath, apArchiveTime);
         }
         else if (bdirectoryFound &&
+#ifdef VIBLIVION
+            (FileInModLayer(apBasePath, apPath, findData.cFileName) ||
+                CompareFileTime(&findData.ftLastWriteTime, apArchiveTime) > 0))
+#else
             CompareFileTime(&findData.ftLastWriteTime, apArchiveTime) > 0)
+#endif
         {
             BSHash filenameHash(findData.cFileName, BSHash::HASH_FILENAME);
             if (InvalidateFile(idirectoryIndex, filenameHash, 0))

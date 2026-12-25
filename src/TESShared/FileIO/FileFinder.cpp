@@ -258,11 +258,14 @@ FileFinder::FILE_LOCATION FileFinder::LookForFile(char* apFilePath, UInt32 aiFla
         if (port::IsModLayerFile(apFilePath))
             return HARDDRIVE;
         // Many callers pass asset paths without the Data\ prefix (e.g. "Textures\..."); check the Data-relative
-        // mod location too so mod-only loose files are not hidden by the BSA.
-        if (apFilePath && *apFilePath && _strnicmp(apFilePath, "Data\\", 5) &&
-            _strnicmp(apFilePath, "Data/", 5) && !(apFilePath[0] && apFilePath[1] == ':'))
+        // mod location too so mod-only loose files are not hidden by the BSA. Not when the caller asked for no base
+        // path probing, and not for a name that already says where it lives: prefixing those finds nothing.
+        if (!(aiFlags & SKIP_PATHS) && apFilePath && *apFilePath && _strnicmp(apFilePath, "Data\\", 5) &&
+            _strnicmp(apFilePath, "Data/", 5) && !port::IsAbsolutePath(apFilePath))
         {
-            char acDataPath[260];
+            // Callers hand one of the game's path buffers, 0x104 wide as Exist's own and as the search paths below
+            // assume; the name handed back has to fit that, which is why the prefix is measured, not guessed.
+            char acDataPath[0x104];
             snprintf(acDataPath, sizeof(acDataPath), "Data\\%s", apFilePath);
             if (strlen(acDataPath) == strlen(apFilePath) + 5 && port::IsModLayerFile(acDataPath))
             {
@@ -352,7 +355,12 @@ BSSimpleList<const char*>* FileFinder::BuildSingleFileList(const char* apSearchN
     if (!apFileList)
         pList = new BSSimpleList<const char*>;
     bool bFound = false;
+#ifdef VIBLIVION
+    // Listed folders are searched even with bInvalidateOlderFiles off, where the game has layers.
+    if (ArchiveManager::bInvalidateOlderFiles.uValue.b || port::HasModLayers())
+#else
     if (ArchiveManager::bInvalidateOlderFiles.uValue.b)
+#endif
     {
         WIN32_FIND_DATAA kData;
 #ifdef VIBLIVION
@@ -475,7 +483,12 @@ BSSimpleList<const char*>* FileFinder::BuildFileList(const char* apSearchName, c
     BSSimpleList<const char*>* plist = apFileList;
     if (!apFileList)
         plist = new BSSimpleList<const char*>;
+#ifdef VIBLIVION
+    // Listed folders are listed even with bInvalidateOlderFiles off, where the game has layers.
+    if (ArchiveManager::bInvalidateOlderFiles.uValue.b || port::HasModLayers())
+#else
     if (ArchiveManager::bInvalidateOlderFiles.uValue.b)
+#endif
     {
         WIN32_FIND_DATAA fileData;
 #ifdef VIBLIVION
