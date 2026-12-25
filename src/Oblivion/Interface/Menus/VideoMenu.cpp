@@ -364,6 +364,8 @@ static const char* const kacWindowed = "Windowed";
 static const char* const kacBorderless = "Borderless";
 static const char* const kacNative = "Native";
 static const char* const kacUltra = "Ultra";
+static const char* const kacFast = "Fast";
+static const char* const kacQuality = "Quality";
 #endif
 #ifdef XENON
 // GLOBAL PC1.2.1 ? XB1.2.1 0x82AF15CC PC1.2 - PC1.1 - PC1.0 - XB1.0 ?. Name src: inferred
@@ -881,6 +883,7 @@ extern SettingT<INISettingCollection> iMinGrassSize;
 extern SettingT<INISettingCollection> bAdaptiveResolution;
 #ifdef __SWITCH__
 extern SettingT<INISettingCollection> bFSR;   // CopyShader.cpp
+extern SettingT<INISettingCollection> iFSRQuality;
 #endif
 extern SettingT<INISettingCollection> iUIScale;
 extern SettingT<GameSettingCollection> sNormal;
@@ -1240,7 +1243,7 @@ void VideoMenu::SetPortRowText()
             break;
 #ifdef __SWITCH__
         case ROW_FSR:
-            pText = bFSR.uValue.b ? sOnButtonText.uValue.str : sOffButtonText.uValue.str;
+            pText = !bFSR.uValue.b ? sOffButtonText.uValue.str : iFSRQuality.uValue.i >= 1 ? kacQuality : kacFast;
             break;
 #endif
         case ROW_FOV:
@@ -1310,8 +1313,15 @@ bool VideoMenu::DoPortClick(SInt32 aiID)
         break;
 #ifdef __SWITCH__
     case ROW_FSR:
-        bFSR.uValue.b = !bFSR.uValue.b;   // live: CopyShader reads it each frame
+    {
+        // Off, Fast, Quality; CopyShader reads them each frame.
+        SInt32 iState = !bFSR.uValue.b ? 0 : iFSRQuality.uValue.i >= 1 ? 2 : 1;
+        iState = (iState + (bUp ? 1 : 2)) % 3;
+        bFSR.uValue.b = iState != 0;
+        if (iState)
+            iFSRQuality.uValue.i = iState - 1;
         break;
+    }
 #endif
     case ROW_FOV:
         SceneGraph::fDefaultFOV.uValue.f = (float)STEP(kauiFovSteps, (UInt32)(SceneGraph::fDefaultFOV.uValue.f + 0.5f), bUp);

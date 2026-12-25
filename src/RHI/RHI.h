@@ -32,6 +32,7 @@ namespace rhi
 enum Backend
 {
     BACKEND_VULKAN = 1,
+    BACKEND_DEKO3D = 2,
 };
 
 class Device;
@@ -283,9 +284,10 @@ public:
     // The D3D9 device for D3DX-only development paths (shader compilation from source); 0 on other backends.
 
     // FSR 1 upscale (EASU, then RCAS at fSharpness stops, 0 sharpest) of a whole surface onto another.
-    virtual HRESULT FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness)
+    // bFast: RCAS over bilinear instead (deko3d only).
+    virtual HRESULT FsrUpscale(Surface* pSrc, Surface* pDst, float fSharpness, bool bFast)
     {
-        (void)pSrc, (void)pDst, (void)fSharpness;
+        (void)pSrc, (void)pDst, (void)fSharpness, (void)bFast;
         return D3DERR_INVALIDCALL;
     }
 
@@ -344,6 +346,7 @@ public:
 // no suitable GPU). Logs the reason.
 Instance* CreateInstance(Backend eBackend);
 Instance* CreateVulkanInstance();
+Instance* CreateDeko3dInstance();
 
 // The backend selected by [Display] iRenderBackend (read once at renderer creation).
 Backend GetConfiguredBackend();
@@ -399,6 +402,7 @@ struct FrameStats
     uint32_t uiPasses = 0, uiTransitions = 0;   // render passes begun, image layout transitions
     double fGpuMs = 0;   // GPU timestamps, frames measured (frame profiler on, VK_RHI_PROFILE=1)
     uint32_t uiGpuFrames = 0;
+    double fGpuP95Ms = 0;  // deko3d, VIBLIVION_DK_GPUTIME=1
     // The render thread and the command stream worker, summed over uiFrames: the worker's frame, its wait for
     // the stream, its CPU time and its wait in vkAcquireNextImageKHR; the main thread's wait at iRHIQueueDepth, its
     // CPU time, and the frames still queued at each Present.

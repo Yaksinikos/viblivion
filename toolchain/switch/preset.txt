@@ -48,7 +48,7 @@ Grass:fGrassEndDistance=1400.0000
 Grass:fGrassStartFadeDistance=900.0000
 Grass:iMinGrassSize=140
 Audio:iSoundCacheKB=8192
-# Vulkan RHI memory caps (toolchain/tools/presets/handheld.txt, doubled for 4 GB)
+# RHI memory caps (toolchain/tools/presets/handheld.txt, doubled for 4 GB)
 Display:iRHIUploadRingMB=4
 Display:iRHIStagingMB=16
 Display:iRHIHeapBlockMB=32

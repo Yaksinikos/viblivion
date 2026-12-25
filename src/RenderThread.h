@@ -30,5 +30,10 @@ class NiGeometryData;
 // Main, after a FaceGen vertex write: a draw clears changed flags, so one made during it is marked again at the sync.
 void FaceGenHoldChanged(NiGeometryData* apData);
 
+// Loads finishing while the render thread draws wait for the gap before Swap.
+extern bool g_bIOFrameStart, g_bIOPostProcessDeferred;
+// Held grass and LOD update; dropped if the worldspace or grid changed.
+void GrassRunDeferredUpdate();
+
 #endif
 #endif

@@ -32,6 +32,9 @@ struct DxsoOptions
     uint32_t shadowSamplerMask = 0;
     // D3D9 legacy multiply semantics (0 * anything = 0) for mul, mad, dp2add, dp3, dp4 and the matrix macros.
     bool legacyFloatMul = false;
+    // cmp, cnd, slt and sge without ?: (deko3d: uam turns ?: into branches, which splits blocks and stops CSE).
+    // Constant 0/1 results become a compare converted to float (-0.0 comes out as 0.0), others a mix() on a bool.
+    bool flatSelects = false;
 };
 
 struct DxsoVertexInput

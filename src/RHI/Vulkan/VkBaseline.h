@@ -1,7 +1,7 @@
 // The backend targets Vulkan 1.2 on every device: the instance asks for 1.2, and what it uses beyond 1.2 core
 // (dynamic rendering, synchronization2, extended dynamic state 1 and 2) comes from extensions, also on 1.3+
-// drivers, where 1.3 core names and feature structs are out of reach of a 1.2 application. Serves MoltenVK,
-// NVK on Maxwell and Mesa's dozen as it does desktop drivers.
+// drivers, where 1.3 core names and feature structs are out of reach of a 1.2 application. Serves MoltenVK
+// and Mesa's dozen as it does desktop drivers.
 #pragma once
 
 #include "RHI/Vulkan/VkCommon.h"

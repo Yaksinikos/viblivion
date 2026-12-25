@@ -2,5 +2,9 @@
 src/Port/Posix/elf_aliases.rsp text eol=lf
 # Shell scripts run inside WSL.
 *.sh text eol=lf
-# Sourced by sh, and hashed into the NVK build stamp.
+# Sourced by sh in the release workflow.
 toolchain/switch/deps.env text eol=lf
+# Applied by patch in build-uam.sh; context lines keep upstream's tabs and trailing spaces.
+toolchain/switch/uam/*.patch text eol=lf -whitespace
+# dksh_pack keys these by their bytes, which must match the LF text the Switch generates.
+toolchain/switch/dksh-glsl/* text eol=lf

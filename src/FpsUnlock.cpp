@@ -17,8 +17,21 @@ struct AsyncFile
 {
     FILE* pFile;
     std::string kPending;  // s_kAsyncMutex
+    std::chrono::steady_clock::time_point kFirst;  // s_kAsyncMutex; oldest pending text
     bool bBusy = false;  // s_kAsyncMutex; the writer is using pFile outside the lock
 };
+
+// Switch: 64 KB or 4 s chunks; small SD writes wear the card.
+static bool AsyncDue(const AsyncFile* apFile, std::chrono::steady_clock::time_point akNow)
+{
+#ifdef __SWITCH__
+    return apFile->kPending.size() >= (64u << 10) || akNow - apFile->kFirst >= std::chrono::seconds(4);
+#else
+    (void)apFile;
+    (void)akNow;
+    return true;
+#endif
+}
 
 static std::mutex s_kAsyncMutex;
 static std::condition_variable s_kAsyncCv;
@@ -35,10 +48,11 @@ static void AsyncWriterMain()
     while (!s_bAsyncStop)
     {
         s_kAsyncCv.wait_for(kLock, std::chrono::milliseconds(250));
+        auto kNow = std::chrono::steady_clock::now();
         for (size_t i = 0; i < s_kAsyncFiles.size(); i++)
         {
             AsyncFile* f = s_kAsyncFiles[i];
-            if (f->kPending.empty())
+            if (f->kPending.empty() || !AsyncDue(f, kNow))
                 continue;
             kOut.swap(f->kPending);
             f->bBusy = true;  // AsyncClose waits for this before it closes and deletes f
@@ -104,7 +118,11 @@ void AsyncWrite(AsyncFile* apFile, const char* apData, size_t auiSize)
         fwrite(apData, 1, auiSize, apFile->pFile);
     }
     else
+    {
+        if (apFile->kPending.empty())
+            apFile->kFirst = std::chrono::steady_clock::now();
         apFile->kPending.append(apData, auiSize);
+    }
 }
 
 void AsyncPrintf(AsyncFile* apFile, const char* apFormat, ...)
@@ -392,14 +410,29 @@ void FpsUnlock::FrameStats(float afGameDelta, UInt32 auiPhysicsSteps)
 // ---- test harness ---------------------------------------------------------------------------------------------
 
 // Written at once, not through AsyncFile: the QA shim starts its input script when it reads "in world" here.
+// Switch: via the log writer; an open and close per line stalls on SD.
 static void HarnessLog(const char* apMessage)
 {
+#ifdef __SWITCH__
+    char acLine[0x480];
+    double fTime = (double)Now() / (double)s_kFreq.QuadPart;
+    int n = snprintf(acLine, sizeof(acLine), "%.3f %s\n", fTime, apMessage);
+    if (n >= (int)sizeof(acLine))
+    {
+        std::string kLong(n + 1, 0);
+        snprintf(&kLong[0], kLong.size(), "%.3f %s\n", fTime, apMessage);
+        port::nx::LogWrite(port::nx::LOG_HARNESS, kLong.data(), (unsigned long)n);
+    }
+    else if (n > 0)
+        port::nx::LogWrite(port::nx::LOG_HARNESS, acLine, (unsigned long)n);
+#else
     FILE* pLog = fopen("Harness.log", "a");
     if (pLog)
     {
         fprintf(pLog, "%.3f %s\n", (double)Now() / (double)s_kFreq.QuadPart, apMessage);
         fclose(pLog);
     }
+#endif
 }
 
 SettingT<INISettingCollection> bHarnessConsoleLog("bHarnessConsoleLog:General", false);
@@ -929,7 +962,9 @@ void FpsUnlock::DrawStats()
             n += sprintf(s_aacLine[2] + n, "  %u passes  %u transitions", (UInt32)(k.uiPasses / fN),
                 (UInt32)(k.uiTransitions / fN));
             if (k.uiGpuFrames)
-                sprintf(s_aacLine[2] + n, "  gpu busy %.1f ms", k.fGpuMs / k.uiGpuFrames);
+                n += sprintf(s_aacLine[2] + n, "  gpu busy %.1f ms", k.fGpuMs / k.uiGpuFrames);
+            if (k.fGpuP95Ms > 0)
+                sprintf(s_aacLine[2] + n, " p95 %.1f", k.fGpuP95Ms);
             // who waits on whom: the worker's frame split into waiting for the stream, acquiring and the rest, its
             // CPU time (less than busy when another thread shares its core); the main thread blocked at iRHIQueueDepth
             sprintf(s_aacLine[4],

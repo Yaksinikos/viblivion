@@ -1,12 +1,14 @@
-# Release binaries. A v* tag builds every platform but macOS (built locally) and publishes a release with the
-# archives and .github/release-notes.md; a manual run builds the platforms ticked, at ref (any commit, branch or
-# tag; empty = the branch the run is started on), and uploads them as artifacts only. A platform job is added by
-# uploading an artifact named viblivion-<platform> and listing the job under the release job's needs.
+# Release binaries. A v* tag builds every platform and publishes a release with the archives and
+# .github/release-notes.md; macOS is attached if it builds and never holds the release back. A manual run builds
+# the platforms ticked, at ref (any commit, branch or tag; empty = the branch the run is started on), and uploads
+# them as artifacts only. A platform job is added by uploading an artifact named viblivion-<platform> and listing
+# the job under the release job's needs. A ci-* tag builds like a release and publishes nothing; respin-switch-<tag>
+# rebuilds the Switch zip and replaces it on release <tag>.
 name: release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', 'ci-*', 'respin-switch-v*']
   workflow_dispatch:
     inputs:
       ref:
@@ -23,7 +25,7 @@ on:
         type: boolean
         default: true
       macos:
-        description: macos (releases build it locally)
+        description: macos
         type: boolean
         default: false
 
@@ -39,7 +41,7 @@ env:
 jobs:
   # MinGW cross build on Linux; the Windows job makes MSVC import libs from its .def files.
   ffmpeg-win64:
-    if: github.event_name != 'workflow_dispatch' || inputs.windows
+    if: (github.event_name != 'workflow_dispatch' || inputs.windows) && !startsWith(github.ref_name, 'respin-')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -65,7 +67,7 @@ jobs:
 
   windows:
     needs: ffmpeg-win64
-    if: github.event_name != 'workflow_dispatch' || inputs.windows
+    if: (github.event_name != 'workflow_dispatch' || inputs.windows) && !startsWith(github.ref_name, 'respin-')
     runs-on: windows-2022
     timeout-minutes: 240
     env:
@@ -144,7 +146,7 @@ jobs:
 
   linux:
     name: linux (${{ matrix.arch }}, Ubuntu 22.04)
-    if: github.event_name != 'workflow_dispatch' || inputs.linux
+    if: (github.event_name != 'workflow_dispatch' || inputs.linux) && !startsWith(github.ref_name, 'respin-')
     strategy:
       fail-fast: false
       matrix:
@@ -197,8 +199,9 @@ jobs:
           if-no-files-found: error
 
   macos:
-    if: github.event_name == 'workflow_dispatch' && inputs.macos   # releases: built locally, attached by hand
+    if: (github.event_name != 'workflow_dispatch' || inputs.macos) && !startsWith(github.ref_name, 'respin-')
     runs-on: macos-15
+    continue-on-error: true
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,44 +233,41 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # NVK compiles its Rust for the build host, so arm64; the rest builds in the pinned devkitA64 image from deps.env.
+  # deko3d, in the pinned devkitA64 image from deps.env (switch-dev has deko3d). No game data here, so dksh.pack holds
+  # the fixed-function shaders only and libuam compiles the game's on the Switch at first use (then the SD cache).
   switch:
     if: github.event_name != 'workflow_dispatch' || inputs.switch
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 240
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      # Same inputs as build-nvk.sh's stamp, which skips the build when the restored driver matches.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/nvk-switch
-          key: nvk-switch-${{ hashFiles('toolchain/switch/build-nvk.sh', 'toolchain/switch/package-nvk.sh', 'toolchain/switch/deps.env') }}
-      - run: sh toolchain/switch/build-nvk.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ffmpeg-switch
           key: ffmpeg-switch-${{ hashFiles('toolchain/tools/build_ffmpeg.sh', 'toolchain/switch/deps.env') }}
       - run: python3 -I toolchain/tools/get_deps.py
-      # The image has devkitA64, libnx, the portlibs, cmake and ninja; toolchain-switch.cmake wants clang on PATH.
+      # The image has devkitA64, libnx, deko3d, the portlibs, cmake, ninja and gcc; toolchain-switch.cmake and
+      # dksh_pack want clang on PATH, build-uam.sh meson, bison, flex and mako (uam's meson.build imports distutils).
       - name: Build and package
         run: |
-          v=$GITHUB_REF_NAME; [ "$GITHUB_REF_TYPE" = tag ] || v=dev-$(git rev-parse --short=7 HEAD)
+          v=${GITHUB_REF_NAME#respin-switch-}; [ "$GITHUB_REF_TYPE" = tag ] || v=dev-$(git rev-parse --short=7 HEAD)
           . toolchain/switch/deps.env
           docker run --rm -v "$PWD:/src" -w /src -e V="$v" -e OWNER="$(id -u):$(id -g)" "$DEVKITPRO_IMAGE" \
             bash -euo pipefail -c '
               trap "chown -R \"\$OWNER\" build dist 2>/dev/null || true" EXIT
               apt-get update -qq
-              apt-get install -y -qq --no-install-recommends clang-19 >/dev/null
+              apt-get install -y -qq --no-install-recommends clang-19 meson bison flex python3-mako \
+                python3-distutils >/dev/null
               ln -sf /usr/bin/clang-19 /usr/local/bin/clang
               ln -sf /usr/bin/clang++-19 /usr/local/bin/clang++
               [ -f build/ffmpeg-switch/lib/libavcodec.a ] ||
                 bash toolchain/tools/build_ffmpeg.sh switch "$PWD/build/ffmpeg-switch"
-              sh toolchain/switch/build-glslang.sh
               sh toolchain/switch/build-openal.sh
-              cmake --preset switch -DNX_VERSION="${V#v}"
+              sh toolchain/switch/build-uam.sh
+              cmake --preset switch -DCMAKE_BUILD_TYPE=Release -DNX_VERSION="${V#v}"
               ninja -C build/switch nro
               sh toolchain/switch/package.sh
               mv dist/oblivion-switch.zip "dist/viblivion-$V-switch.zip"'
@@ -278,8 +278,11 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.ref_type == 'tag'
-    needs: [windows, linux, switch]
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') &&
+      needs.windows.result == 'success' &&
+      needs.linux.result == 'success' && needs.switch.result == 'success'
+    needs: [windows, linux, switch, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -298,3 +301,19 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file .github/release-notes.md
+
+  respin:
+    if: startsWith(github.ref_name, 'respin-switch-v')
+    needs: switch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: viblivion-switch
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME#respin-switch-}" dist/* --repo "$GITHUB_REPOSITORY" --clobber

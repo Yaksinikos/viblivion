@@ -1,4 +1,4 @@
-// Nintendo Switch services for the POSIX shim, platform layer and Vulkan backend. Horizon.cpp implements them on
+// Nintendo Switch services for the POSIX shim, platform layer and renderer. Horizon.cpp implements them on
 // libnx without Win32Compat.h (libnx's Thread, Mutex and Event clash with the engine's names); SwitchIni.cpp is the
 // engine side. Plain types only, so both can include this.
 #ifndef PORT_SWITCHPORT_H
@@ -18,15 +18,28 @@ namespace nx
     HeapStats GetHeapStats();
     // Writes "<tag>: heap used/peak/total MB" to the log.
     void LogMemory(const char* apTag);
+    // Above the pthread default 59 (main 44), so loaders can't take its slices.
+    void RaiseThreadPriority(const char* apName, int aiPriority);
+    // Written by a background thread; a stalled card drops lines after 0.5 s.
+    enum LogFile
+    {
+        LOG_RHI = 1,
+        LOG_HARNESS = 2,
+    };
+    void LogWrite(LogFile aeFile, const char* apText, unsigned long auiSize);
+    // The calling thread drops lines rather than wait for room.
+    void LogNeverWait();
+    // Writes pending log lines now, waiting up to 2 s.
+    void FlushLog();
 
     unsigned long long CurrentThreadId();
     // Docked (TV) rather than handheld.
     bool IsDocked();
     // FastLoad boost: CPU at 1785 MHz, GPU at its minimum. For loading only.
     void SetCpuBoost(bool abOn);
-    // libnx's default NWindow, for VK_NN_vi_surface.
+    // libnx's default NWindow*, for dkSwapchainMaker.
     void* DefaultWindow();
-    // Frees buffers another user configured on the default NWindow, so the Vulkan swapchain can size it.
+    // Frees the buffers SDL's EGL surface set; call before the swapchain.
     void ClaimDefaultWindow();
     // The application has the foreground (not suspended behind the HOME menu or an applet).
     bool IsInFocus();
@@ -42,9 +55,6 @@ namespace nx
     void ProfilerFinish();
     // From a thread itself: logs its core and priority and, when profiling, samples it alongside the main thread.
     void ProfilerAddThread(const char* apName);
-    // From the RHI worker: keeps it off the main thread's core 0. VIBLIVION_SWITCH_RHI_MASK (nxlink NAME=value) is the
-    // allowed core mask, 6 (cores 1 and 2) by default, 2 to pin it to core 1, 7 or 0 for every core.
-    void PinRhiWorker();
     void ProfilerDropThread();  // from a registered thread before it ends
     // CPU time the calling thread has run, in ns.
     unsigned long long ThreadCpuNs();
@@ -55,7 +65,7 @@ namespace nx
     void GpuClockRestore();
     // Error applet with one button (MessageBoxA has no SDL dialog on Horizon).
     void ShowError(const char* apTitle, const char* apText);
-    // Once a frame from the event pump: logs memory now and then and notes docking changes.
+    // Once a frame: memory log (bShowStats, every 30 s) and dock changes.
     void Tick();
 
     // The dock state changed since the last call (Tick notes it); false while SWITCH_FORCE_DOCKED holds the profile.

@@ -3214,6 +3214,15 @@ TESObjectREFR::~TESObjectREFR()
         BSDoorHavokController::ReleaseDoor(this);
         pSaveLoadGame->RemoveFormFromInitFormArray(this);
         TESObjectREFR* pparent = GetEnableStateParent();
+#ifdef VIBLIVION
+        // (Original Oblivion Bug) Without InitItem the parent is still a form ID.
+        if (pparent && !GetInitialized())
+        {
+            UInt32 uiParentID = (UInt32)(uintptr_t)pparent;
+            TESForm::AddCompileIndex(uiParentID, GetFile(-1));
+            pparent = dynamic_cast<TESObjectREFR*>(TESForm::GetFormByNumericID(uiParentID));
+        }
+#endif
         if (pparent)
             pparent->m_Extra.RemoveEnableStateChild(this);
         BSSimpleList<TESObjectREFR*>* plist = GetEnableStateChildList();
