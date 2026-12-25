@@ -140,12 +140,6 @@ static std::string JoinPath(const std::string& akRoot, const std::string& akName
     return akRoot + "\\" + akName;
 }
 
-static bool IsAbsolute(const std::string& akPath)
-{
-    return !akPath.empty() && (akPath[0] == '\\' || akPath[0] == '/' || (akPath.size() > 1 && akPath[1] == ':') ||
-                               StartsWithNoCase(akPath.c_str(), "sdmc:"));
-}
-
 static std::string HomeDir()
 {
     const char* pHome = getenv("USERPROFILE");
@@ -276,7 +270,7 @@ static std::vector<std::string> ModLayers(const std::string& akIniPath)
             }
             kPath = JoinPath(kHome, kName.substr(kName.size() == 1 ? 1 : 2));
         }
-        else if (IsAbsolute(kName))
+        else if (port::IsAbsolutePath(kName.c_str()))
             kPath = kName;
         else
             kPath = JoinPath(kRoot, kName);

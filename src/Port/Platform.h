@@ -41,13 +41,29 @@ namespace port
 #endif
 
 #ifdef VIBLIVION
-    // Whether a name already says where it lives: a leading separator, a UNC pair, or a volume label ("C:",
-    // "sdmc:"). A caller that looks below Data has to leave such a name as it is. FilesPosix.cpp answers with the
-    // rule it resolves paths by; on Windows this is the shell's own.
+    // Whether a name already says where it lives: a leading separator, or a volume label as paths written on that
+    // device carry it - a leading word ending in a colon, the colon followed by a separator or the end of the name
+    // ("C:\", "sdmc:/switch", a bare "sdmc:"). This is the POSIX resolver's own rule, so a mod folder listed as
+    // "DLC: Knights" reads as a folder name on both platforms. A caller that looks below Data leaves such a name
+    // as it is.
 #ifdef _WIN32
     inline bool IsAbsolutePath(const char* apPath)
     {
-        return apPath && (apPath[0] == '\\' || apPath[0] == '/' || (apPath[0] && apPath[1] == ':'));
+        if (!apPath)
+            return false;
+        if (apPath[0] == '\\' || apPath[0] == '/')
+            return true;
+        char cFirst = apPath[0];
+        if (!((cFirst >= 'A' && cFirst <= 'Z') || (cFirst >= 'a' && cFirst <= 'z')))
+            return false;
+        size_t i = 1;
+        while (i < 8 && apPath[i] &&
+               ((apPath[i] >= '0' && apPath[i] <= '9') || (apPath[i] >= 'A' && apPath[i] <= 'Z') ||
+                (apPath[i] >= 'a' && apPath[i] <= 'z')))
+            i++;
+        if (apPath[i] != ':')
+            return false;
+        return apPath[i + 1] == 0 || apPath[i + 1] == '/' || apPath[i + 1] == '\\';
     }
 #else
     bool IsAbsolutePath(const char* apPath);
