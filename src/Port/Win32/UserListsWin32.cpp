@@ -376,6 +376,9 @@ static time_t FindFileTime(const FILETIME& akTime)
     ULARGE_INTEGER kValue;
     kValue.LowPart = akTime.dwLowDateTime;
     kValue.HighPart = akTime.dwHighDateTime;
+    // A file system without timestamps reports 0; subtracting the epoch shift would wrap that into 1601.
+    if (kValue.QuadPart <= 116444736000000000ULL)
+        return 0;
     return (time_t)(kValue.QuadPart / 10000000ULL - 11644473600ULL);
 }
 
