@@ -435,6 +435,82 @@ static bool FindRemainder(const std::string& akDir, std::string& akRemainder)
     return true;
 }
 
+    // A merged directory listing together with the write times the listed folders had at the time of the listing.
+    // The game asks for a folder's files per reference, and without a kept listing every question re-walked the
+    // Data folder and every mod folder below it.
+struct FindCache
+{
+    std::vector<std::pair<std::string, FILETIME>> kFolders;  // the folders listed, in priority order
+    std::vector<WIN32_FIND_DATAA> kEntries;                  // the pattern-free merged listing, first name wins
+};
+static std::unordered_map<std::string, FindCache> g_kFindLists;  // full directory -> listing, keyed case-free
+static std::mutex g_kFindLock;
+static const size_t kMaxFindLists = 4096;  // the folders the game lists stay far below this; the map rebuilds whole
+
+    // The last write time of a folder. A missing folder times as zero, so creating it later does not look fresh.
+static void FolderTime(const std::string& akFolder, FILETIME& arTime)
+{
+    WIN32_FILE_ATTRIBUTE_DATA kData;
+    if (!GetFileAttributesExA(akFolder.c_str(), GetFileExInfoStandard, &kData))
+    {
+        arTime.dwLowDateTime = 0;
+        arTime.dwHighDateTime = 0;
+        return;
+    }
+    arTime = kData.ftLastWriteTime;
+}
+
+    // Whether every listed folder still has the time the listing was taken at. One attribute read per folder finds
+    // files added, removed or renamed in Data or in a mod folder without a restart.
+static bool ListingFresh(const FindCache& akCache)
+{
+    for (size_t i = 0; i < akCache.kFolders.size(); i++)
+    {
+        FILETIME kNow;
+        FolderTime(akCache.kFolders[i].first, kNow);
+        if (kNow.dwLowDateTime != akCache.kFolders[i].second.dwLowDateTime ||
+            kNow.dwHighDateTime != akCache.kFolders[i].second.dwHighDateTime)
+            return false;
+    }
+    return true;
+}
+
+static char LowerChar(char acText) { return acText >= 'A' && acText <= 'Z' ? (char)(acText - 'A' + 'a') : acText; }
+
+    // The Win32 search match as the API itself behaves it: '*' stands for any run of characters, '?' for one, and
+    // the comparison ignores case.
+static bool MatchSpec(const char* apName, const char* apSpec)
+{
+    size_t uiName = 0;
+    size_t uiSpec = 0;
+    size_t uiStar = (size_t)-1;
+    size_t uiResume = 0;
+    while (apName[uiName])
+    {
+        char cSpec = apSpec[uiSpec];
+        if (cSpec == '*')
+        {
+            uiStar = uiSpec++;
+            uiResume = uiName;
+        }
+        else if (cSpec == '?' || LowerChar(cSpec) == LowerChar(apName[uiName]))
+        {
+            uiSpec++;
+            uiName++;
+        }
+        else if (uiStar != (size_t)-1)
+        {
+            uiSpec = uiStar + 1;
+            uiName = ++uiResume;
+        }
+        else
+            return false;
+    }
+    while (apSpec[uiSpec] == '*')
+        uiSpec++;
+    return apSpec[uiSpec] == 0;
+}
+
 static void BuildFindList(const char* apSpec, std::vector<WIN32_FIND_DATAA>& arOut)
 {
     std::string kSpec = Backslashes(apSpec ? apSpec : "");
@@ -445,14 +521,45 @@ static void BuildFindList(const char* apSpec, std::vector<WIN32_FIND_DATAA>& arO
         kPattern = "*";
     std::string kFull = FullPath(kDir);
     std::string kRemainder;
-    std::unordered_set<std::string> kSeen;
-    if (FindRemainder(kFull, kRemainder))
+    bool bUnder = FindRemainder(kFull, kRemainder);
+    std::string kKey = Lower(kFull);
+    std::lock_guard<std::mutex> kLock(g_kFindLock);
+    FindCache* pCache = NULL;
+    std::unordered_map<std::string, FindCache>::iterator it = g_kFindLists.find(kKey);
+    if (it != g_kFindLists.end())
     {
-            // Walk the mods backwards: the last listed mod keeps its name when several supply one.
-        for (size_t i = g_kModLayers.size(); i-- > 0;)
-            ListFindMatches(JoinPath(g_kModLayers[i], kRemainder), kPattern, arOut, kSeen);
+        if (ListingFresh(it->second))
+            pCache = &it->second;
+        else
+            g_kFindLists.erase(it);
     }
-    ListFindMatches(kFull, kPattern, arOut, kSeen);
+    if (!pCache)
+    {
+        if (g_kFindLists.size() >= kMaxFindLists)
+            g_kFindLists.clear();
+        FindCache kCache;
+        std::unordered_set<std::string> kSeen;
+        if (bUnder)
+        {
+                // Walk the mods backwards: the last listed mod keeps its name when several supply one.
+            for (size_t i = g_kModLayers.size(); i-- > 0;)
+            {
+                std::string kLayer = JoinPath(g_kModLayers[i], kRemainder);
+                FILETIME kTime;
+                FolderTime(kLayer, kTime);
+                kCache.kFolders.push_back(std::make_pair(kLayer, kTime));
+                ListFindMatches(kLayer, "*", kCache.kEntries, kSeen);
+            }
+        }
+        FILETIME kOwnTime;
+        FolderTime(kFull, kOwnTime);
+        kCache.kFolders.push_back(std::make_pair(kFull, kOwnTime));
+        ListFindMatches(kFull, "*", kCache.kEntries, kSeen);
+        pCache = &g_kFindLists.emplace(kKey, std::move(kCache)).first->second;
+    }
+    for (size_t i = 0; i < pCache->kEntries.size(); i++)
+        if (kPattern == "*" || MatchSpec(pCache->kEntries[i].cFileName, kPattern.c_str()))
+            arOut.push_back(pCache->kEntries[i]);
 }
 }  // namespace
 
@@ -472,6 +579,11 @@ void SetModList(const char* apIniPath)
         for (size_t i = 0; i < g_kModLayers.size(); i++)
             g_kModLayersLow.push_back(Lower(g_kModLayers[i]));
         g_kLayerHits.clear();
+    }
+    {
+            // A merged listing shows the mod folders in it, so a new list invalidates every kept listing.
+        std::lock_guard<std::mutex> kFindLock(g_kFindLock);
+        g_kFindLists.clear();
     }
     g_kDataRootLow = Lower(g_kDataRoot);
     PortLog("mods: %u Windows mod folder(s) enabled\n", (UInt32)g_kModLayers.size());
