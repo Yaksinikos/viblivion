@@ -965,8 +965,15 @@ bool ArchiveManager::OpenMasterArchives()
     // names were read when the file was accepted, so a file that lists nothing cannot reach here.
     if (bOrderFile)
     {
-        for (char* p = acPlugins; *p; p += strlen(p) + 1)
+        // Append in reverse loadorder so a later plugin's BSA is opened (and therefore searched) first, matching
+        // load-order priority. Dedupe keeps the first name seen here, which is the later plugin's copy.
+        char* apPlugin[0x100];
+        UInt32 uiPluginCount = 0;
+        for (char* p = acPlugins; *p && uiPluginCount < 0x100; p += strlen(p) + 1)
+            apPlugin[uiPluginCount++] = p;
+        for (SInt32 iPlugin = (SInt32)uiPluginCount - 1; iPlugin >= 0; --iPlugin)
         {
+            char* p = apPlugin[iPlugin];
             char acPlugin[260];
             size_t uiNameLen = strlen(p);
             // Trim whitespace defensively.
