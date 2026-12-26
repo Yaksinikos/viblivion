@@ -1,6 +1,8 @@
 // Movie playback on FFmpeg (see MovieDecoder.h).
 #include "Port/MovieDecoder.h"
+#ifdef VIBLIVION
 #include "Port/Platform.h"
+#endif
 extern "C"
 {
 #include <libavcodec/avcodec.h>
