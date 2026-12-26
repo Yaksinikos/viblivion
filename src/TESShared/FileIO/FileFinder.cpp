@@ -57,6 +57,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <io.h>
+#ifdef _WIN32
 // Caches _access for relative asset paths (dir\file, not Saves): archive misses probed the disk on every lookup.
 // File scope, not function-local: the build has /Zc:threadSafeInit-, and loader threads call this at startup.
 static std::unordered_map<std::string, int> g_kAccessCache;
@@ -164,6 +165,13 @@ static int CachedAccess(const char* apPath)
     return iResult;
 }
 #define _access(p, m) CachedAccess(p)
+#else
+// POSIX: the Win32 loose-file listing cache is not available; the overlay-aware port access layer answers.
+int LooseFileExists(const char* /*apPath*/)
+{
+    return -1;
+}
+#endif
 #endif
 
 // GLOBAL PC1.2.1 0x00B33A04 XB1.2.1 0x82AF1228 PC1.2 0x00B33A04 PC1.1 0x00AEBE0C PC1.0 0x00AD5E04 XB1.0 ?. Name src: OR PDB
