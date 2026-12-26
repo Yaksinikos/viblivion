@@ -750,7 +750,11 @@ bool ArchiveManager::OpenMasterArchives()
     UInt32 uiArchives = 0;
     UInt32 uiArchivesListed = 0;
     if (port::UserFilePath("Archives.ini", acArchivesFile, sizeof(acArchivesFile)))
+    {
         uiArchives = port::ReadUserList("BSA", 0, acArchives, sizeof(acArchives), acArchivesFile);
+        if (uiArchives >= sizeof(acArchives) - 1)
+            PortLog("archives: \"%s\" is too large (>= %u bytes), the list may be truncated\n", acArchivesFile, (unsigned)sizeof(acArchives));
+    }
     char acOrderFile[0x104];
     bool bOrderFile = port::UserFilePath("Loadorder.ini", acOrderFile, sizeof(acOrderFile));
     // The file stands in for Plugins.txt only when it names a plugin, which is what Main.cpp requires before it
@@ -1055,9 +1059,16 @@ bool ArchiveManager::OpenMasterArchives()
                     ++uiListed;
             }
             else
-                // past the room of the record an archive claims its slots here; only an archive named after a loaded
-                // plugin can get that far, because Archives.ini lists at most 0x100 of them
-                ClaimMasterTypes(archive, pnewFileName);
+            {
+                // Past the record's room: open it, but do not claim master type slots here or an overflow plugin BSA
+                // could take a slot before Archives.ini's reverse pass runs.
+                static bool sbOverflowWarned = false;
+                if (!sbOverflowWarned)
+                {
+                    PortLog("archives: more than %u archives opened, extra archives will not claim master type slots\n", (unsigned)0x200);
+                    sbOverflowWarned = true;
+                }
+            }
 #else
             for (UInt32 type = 0; type < 9; ++type)
             {
