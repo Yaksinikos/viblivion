@@ -3208,6 +3208,14 @@ static bool LoadPluginsByOrder()
             if (!pPlugin)
             {
                 PortLog("loadorder: no file \"%s\"\n", pName);
+                char acFolder[260];
+                if (port::FindModFileOutsideLayers(pName, acFolder, sizeof(acFolder)))
+                {
+                    if (acFolder[0])
+                        PortLog("loadorder: \"%s\" is in mod \"%s\" but that mod is not switched on\n", pName, acFolder);
+                    else
+                        PortLog("loadorder: \"%s\" lies loose in the mods root, put it in a mod folder and switch that mod on\n", pName);
+                }
                 continue;
             }
             pPlugin->SetChecked(true);
