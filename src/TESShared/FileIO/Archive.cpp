@@ -632,6 +632,32 @@ void ArchiveManager::SetStartupFinished()
 static const char* sapszMasterTypes[ARCHIVE_TYPE_INDEX_COUNT] = {
     "meshes", "textures", "menus", "sounds", "voices", "shaders", "trees", "fonts", "misc" };
 
+// True when apList already names apName as a comma-separated token (case-insensitive), so the same archive is not
+// opened twice when two plugin wildcards overlap or when a name appears in both lists.
+static bool ArchiveListHasName(const char* apList, const char* apName)
+{
+    if (!apList || !apName || !*apName)
+        return false;
+    size_t uiName = strlen(apName);
+    const char* p = apList;
+    while (*p)
+    {
+        while (*p == ' ' || *p == '\t' || *p == ',' || *p == '\n' || *p == '\r')
+            ++p;
+        if (!*p)
+            break;
+        const char* pStart = p;
+        while (*p && *p != ',')
+            ++p;
+        const char* pEnd = p;
+        while (pEnd > pStart && (pEnd[-1] == ' ' || pEnd[-1] == '\t' || pEnd[-1] == '\n' || pEnd[-1] == '\r'))
+            --pEnd;
+        if ((size_t)(pEnd - pStart) == uiName && _strnicmp(pStart, apName, uiName) == 0)
+            return true;
+    }
+    return false;
+}
+
 // Hands an archive every master type slot it declares that nobody holds yet.
 // A slot is the only archive ArchiveManager::GetFileEntryForFile looks at, and that is how the streaming paths find
 // their data, so OpenMasterArchives gives the slots out in Archives.ini order rather than in the order the archives
@@ -813,11 +839,10 @@ bool ArchiveManager::OpenMasterArchives()
 #if OBLIVION_VERSION < OBLIVION_1_2_0214
 #ifdef VIBLIVION
             // 1.2 change: plugin archives were found by wildcard per .esp; before, each .esp or .esm line
-            // named exactly one .bsa that was added when it existed.
+            // named exactly one .bsa that was added when it existed. Keep retail's .esp-only rule so Oblivion.esm
+            // does not reopen the vanilla Oblivion*.bsa set.
             char* pext = NULL;
             if (uiLen > 4 && _stricmp(pPlugName + uiLen - 4, ".esp") == 0)
-                pext = pPlugName + uiLen - 4;
-            else if (uiLen > 4 && _stricmp(pPlugName + uiLen - 4, ".esm") == 0)
                 pext = pPlugName + uiLen - 4;
             if (!pext)
                 continue;
@@ -825,11 +850,9 @@ bool ArchiveManager::OpenMasterArchives()
 
             if (snprintf(pPlugArchivePath, sizeof(pPlugArchivePath), "Data\\%s", pPlugName) >= (int)sizeof(pPlugArchivePath))
                 continue;
-#ifdef VIBLIVION
             if (port::AccessReadFile(pPlugArchivePath, 0) == -1)
-#else
-            if (_access(pPlugArchivePath, 0) == -1)
-#endif
+                continue;
+            if (ArchiveListHasName(pstring, pPlugName))
                 continue;
             {
                 UInt32 uiCur = (UInt32)strlen(pstring);
@@ -869,10 +892,9 @@ bool ArchiveManager::OpenMasterArchives()
 #endif
 #else
 #ifdef VIBLIVION
+            // Retail scans plugin BSAs for .esp lines only; matching .esm here reopens vanilla Oblivion*.bsa.
             char* pext = NULL;
             if (uiLen > 4 && _stricmp(pPlugName + uiLen - 4, ".esp") == 0)
-                pext = pPlugName + uiLen - 4;
-            else if (uiLen > 4 && _stricmp(pPlugName + uiLen - 4, ".esm") == 0)
                 pext = pPlugName + uiLen - 4;
             if (!pext)
                 continue;
@@ -887,6 +909,8 @@ bool ArchiveManager::OpenMasterArchives()
                 continue;
             do
             {
+                if (ArchiveListHasName(pstring, findData.name))
+                    continue;
                 UInt32 uiCur = (UInt32)strlen(pstring);
                 UInt32 uiAdd = (UInt32)strlen(findData.name);
                 if (uiCur + uiAdd + 3 >= 0x8000)
@@ -956,6 +980,9 @@ bool ArchiveManager::OpenMasterArchives()
             }
             memcpy(acPlugin, p, uiNameLen);
             acPlugin[uiNameLen] = 0;
+            // Oblivion.esm's BSAs are the vanilla master list (Archives.ini/sArchiveList), not plugin archives.
+            if (_stricmp(acPlugin, "Oblivion.esm") == 0)
+                continue;
             char* pext = NULL;
             if (uiNameLen > 4 && _stricmp(acPlugin + uiNameLen - 4, ".esp") == 0)
                 pext = acPlugin + uiNameLen - 4;
@@ -974,6 +1001,8 @@ bool ArchiveManager::OpenMasterArchives()
                 continue;
             do
             {
+                if (ArchiveListHasName(pstring, kData.name))
+                    continue;
                 size_t uiCur = strlen(pstring);
                 size_t uiAdd = strlen(kData.name);
                 if (uiCur + uiAdd + 3 >= 0x8000)
