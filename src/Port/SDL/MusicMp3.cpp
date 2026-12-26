@@ -267,7 +267,11 @@ namespace port
             fclose(m.pFile);
         m.bOpen = false;
         m.bFinished.store(false);
-        m.pFile = OpenReadFile(apPath, "rb");   // a mod folder may supply the track
+#ifdef VIBLIVION
+        m.pFile = port::OpenReadFile(apPath, "rb");   // a mod folder may supply the track
+#else
+        m.pFile = fopen(apPath, "rb");
+#endif
         bool bOk = false;
         if (m.pFile)
         {
