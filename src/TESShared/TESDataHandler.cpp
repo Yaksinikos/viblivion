@@ -1083,6 +1083,13 @@ SInt32 TESDataHandler::BuildFileList(char* pdirectory)
 }
 
 #ifdef VIBLIVION
+#include <string>
+#include <vector>
+
+// Keys already warned about by ApplyLoadOrder(); kept at file scope (not function-local) to avoid
+// /Zc:threadSafeInit- guarded-static issues.
+static std::vector<std::string> s_akLoadOrderWarned;
+
 // The plugin names of a Loadorder.ini, one after the other, ended by two zeros. Kept because the game scans its
 // folders again when it reloads, and that scan orders the files by time stamp: every compile reapplies this list.
 // Name src: inferred.
@@ -1094,7 +1101,7 @@ void TESDataHandler::SetLoadOrder(const char* apNames, UInt32 aiSize)
     pLoadOrder = new char[aiSize + 1];
     memcpy(pLoadOrder, apNames, aiSize);
     pLoadOrder[aiSize] = 0;
-    ApplyLoadOrder();
+    // Applied by CompileFiles(), which runs after the file list is scanned and on every reload.
 }
 
 // Loadorder.ini is authoritative: only the files it names are enabled, and their order is the compile order.
@@ -1169,8 +1176,7 @@ void TESDataHandler::ApplyLoadOrder()
 
     std::vector<std::vector<UInt32> > akDeps(uiCount);
     std::vector<bool> abDisabled(uiCount, false);
-    // The keys outlive the call, which is why this one record is static.
-    static std::vector<std::string> akWarned;
+    // The keys outlive the call (file-scope store, no function-local guarded static).
     for (UInt32 i = 0; i < uiCount; i++)
     {
         TESFile* pFile = akOrder[i];
@@ -1193,7 +1199,7 @@ void TESDataHandler::ApplyLoadOrder()
             std::string kKey = std::string(pFile->GetFilename() ? pFile->GetFilename() : "<unknown>");
             kKey += "|";
             kKey += pName;
-            if (WarnOnce::Test(akWarned, kKey))
+            if (WarnOnce::Test(s_akLoadOrderWarned, kKey))
             {
                 if (pMaster)
                     Warning("loadorder: %s needs master %s, which Loadorder.ini does not enable; disabling %s",
