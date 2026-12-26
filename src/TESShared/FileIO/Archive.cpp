@@ -1092,16 +1092,6 @@ bool ArchiveManager::OpenMasterArchives()
                     // A mod folder stands in for Data, so a name is read from Data or from a folder the mod list
                     // switches on, never from the mods root. Where the tree does hold it, say so: the list is wrong.
                     PortLog("archives: \"%s\" is not in Data or an enabled mod folder\n", pnewFileName);
-                    char acFolder[0x104];
-                    if (port::FindModFileOutsideLayers(pnewFileName, acFolder, sizeof(acFolder)))
-                    {
-                        if (*acFolder)
-                            PortLog("archives: \"%s\" is in the mod \"%s\", which the mod list does not switch on\n",
-                                pnewFileName, acFolder);
-                        else
-                            PortLog("archives: \"%s\" lies loose in the mods root, where no mod folder stands\n",
-                                pnewFileName);
-                    }
                 }
                 else
                     PortLog("archives: \"%s\" is on disk but did not open\n", pnewFileName);
@@ -1138,6 +1128,7 @@ bool ArchiveManager::OpenMasterArchives()
         static_cast<float>(elapsed) / 1000.0f);
 #endif
     return ballMasterArchivesFound;
+#endif
 }
 
 // Name src: OR PDB.

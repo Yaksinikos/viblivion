@@ -1229,7 +1229,7 @@ void TESDataHandler::ApplyLoadOrder()
                 std::string kKey = std::string(akOrder[i]->GetFilename() ? akOrder[i]->GetFilename() : "<unknown>");
                 kKey += "|disabled:";
                 kKey += pName ? pName : "<unknown>";
-                if (WarnOnce::Test(akWarned, kKey))
+                if (WarnOnce::Test(s_akLoadOrderWarned, kKey))
                 {
                     Warning("loadorder: %s needs master %s, which was disabled; disabling %s",
                         akOrder[i]->GetFilename(), pName ? pName : "<unknown>", akOrder[i]->GetFilename());
@@ -1258,10 +1258,10 @@ void TESDataHandler::ApplyLoadOrder()
             abPlaced[uiBase] = true;
             uiRemaining--;
         }
-        else if (WarnOnce::Test(akWarned, "Oblivion.esm|disabled"))
+        else if (WarnOnce::Test(s_akLoadOrderWarned, "Oblivion.esm|disabled"))
             Warning("loadorder: Oblivion.esm is disabled, so another file takes form ID slot 0");
     }
-    else if (WarnOnce::Test(akWarned, "Oblivion.esm|listed"))
+    else if (WarnOnce::Test(s_akLoadOrderWarned, "Oblivion.esm|listed"))
         Warning("loadorder: Oblivion.esm is not listed, so another file takes form ID slot 0");
     for (; uiRemaining > 0;)
     {
@@ -1297,7 +1297,7 @@ void TESDataHandler::ApplyLoadOrder()
                 const char* pName = akOrder[i]->GetFilename();
                 std::string kKey = std::string(pName ? pName : "<unknown>");
                 kKey += "|cycle";
-                if (WarnOnce::Test(akWarned, kKey))
+                if (WarnOnce::Test(s_akLoadOrderWarned, kKey))
                     Warning("loadorder: %s waits on a file that was not placed; disabling the files in the cycle",
                         pName ? pName : "<unknown>");
                 abDisabled[i] = true;
