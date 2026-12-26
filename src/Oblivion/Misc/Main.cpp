@@ -3181,7 +3181,8 @@ static inline const char* TestFileName(Setting* setting)
 // The plugins listed by a Loadorder.ini next to Oblivion.ini, in the order it lists them: an [ESM] section for the
 // masters and an [ESP] section for the plugins, one file name per line. Plugins.txt only ever switches plugins on,
 // so the order of its lines was never used; here the order is applied to the file list as well. Returns false when
-// there is no such file, so the game keeps the original behaviour.
+// there is no such file or it names no plugin (empty page), so the game keeps the original behaviour. Once a
+// Loadorder.ini names a plugin it is accepted and Plugins.txt is never used, even if none of its names resolve.
 // Name src: inferred.
 static bool LoadPluginsByOrder()
 {
@@ -3194,6 +3195,7 @@ static bool LoadPluginsByOrder()
     UInt32 uiUsed = 0;
     acNames[0] = 0;
     UInt32 uiCount = 0;
+    UInt32 uiNamed = 0;
     for (SInt32 iPass = 0; iPass < 2; iPass++)
     {
         char acList[0x4000];
@@ -3201,6 +3203,7 @@ static bool LoadPluginsByOrder()
             continue;
         for (char* pName = acList; *pName; pName += strlen(pName) + 1)
         {
+            uiNamed++;
             TESFile* pPlugin = pDataHandler->GetListFile(pName);
             if (!pPlugin)
             {
@@ -3218,8 +3221,14 @@ static bool LoadPluginsByOrder()
             uiCount++;
         }
     }
-    if (!uiCount)
+    // An empty/missing-content page is ignored so Plugins.txt stays in charge (same rule as Archive.cpp).
+    if (!uiNamed)
         return false;
+    if (!uiCount)
+    {
+        PortLog("loadorder: \"%s\" names no plugin that exists on disk, Plugins.txt not used\n", acFile);
+        return true;
+    }
 
     PortLog("loadorder: %d plugin(s) from \"%s\"\n", (int)uiCount, acFile);
     pDataHandler->SetLoadOrder(acNames, uiUsed + 1);
